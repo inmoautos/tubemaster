@@ -14,6 +14,7 @@ ruta del repo. Salidas del runner: 0 paridad, 1 divergencia, 2 error de ejecuci�
 """
 
 import argparse
+from getpass import getuser
 from hashlib import sha256
 import json
 import os
@@ -22,6 +23,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import traceback
 
 AQUI = Path(__file__).resolve().parent
 PREFIJO = "FALLA: "
@@ -39,6 +41,36 @@ PATRONES = {
     "no-es-repo": r".+ no es un repositorio Git\b",
 }
 REGLAS = set(PATRONES) | {"remoto-barra"}
+
+
+# La copia vendorizada funciona sin verificar.py adyacente. Mantener igual al canon.
+def redactar_diagnostico(texto):
+    """Oculta identificadores en diagnósticos; no modifica los datos que se validan."""
+    inicio = r"(?<![^\s'\"=:(\[<{])"
+    fin = r"(?=$|[/\\\s'\":)\]}>;,])"
+    try:
+        casa = Path.home()
+    except RuntimeError:
+        pass
+    else:
+        if casa.is_absolute() and casa != Path(casa.anchor):
+            texto = re.sub(inicio + re.escape(str(casa)) + fin, "~", texto)
+
+    texto = re.sub(r"[\w%+-]+(?:[.'][\w%+-]+)*@[\w-]+(?:\.[\w-]+)*", "<correo>", texto)
+    try:
+        usuario = getuser()
+    except (ImportError, KeyError, OSError):
+        return texto
+    if not usuario:
+        return texto
+    cuenta = re.escape(usuario)
+    # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
+    return re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+
+
+class ParserParidad(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(redactar_diagnostico(message))
 
 
 def cargar_casos():
@@ -129,7 +161,7 @@ def diferencias(caso, resultado):
             mensaje = linea[len(PREFIJO):]
             regla = next((r for r, patron in PATRONES.items() if re.match(patron, mensaje)), None)
             if regla is None:
-                desconocidas.append(linea)
+                desconocidas.append(PREFIJO + redactar_diagnostico(mensaje))
             else:
                 vistas.add(regla)
 
@@ -146,7 +178,8 @@ def diferencias(caso, resultado):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compara un verificador con los casos del canon.")
+    parser = ParserParidad(description="Compara un verificador con los casos del canon.")
+    parser.prog = redactar_diagnostico(parser.prog)
     parser.add_argument("script", type=Path, help="ruta al verificador que se probará")
     parser.add_argument("--lang", choices=("py", "js"), required=True,
                         help="intérprete de la copia: Python o Node")
@@ -170,10 +203,11 @@ def main():
                 objetivo = ", ".join(caso["reglas"]) or "control conforme"
                 print(f"ROJO {caso['id']} [{objetivo}]: " + "; ".join(cambios))
                 if resultado.stderr:
-                    print(resultado.stderr.rstrip(), file=sys.stderr)
+                    print(redactar_diagnostico(resultado.stderr.rstrip()), file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         detalle = exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else ""
-        print(f"ERROR {contexto}: {exc}" + (f": {detalle}" if detalle else ""), file=sys.stderr)
+        mensaje = f"ERROR {contexto}: {exc}" + (f": {detalle}" if detalle else "")
+        print(redactar_diagnostico(mensaje), file=sys.stderr)
         return 2
 
     print(f"Paridad: {len(casos) - fallidos}/{len(casos)} casos")
@@ -181,4 +215,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        print(redactar_diagnostico(traceback.format_exc()), end="", file=sys.stderr)
+        sys.exit(1)

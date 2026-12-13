@@ -1,4 +1,4 @@
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 807a6c170496…
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: d366d7f798a4a33b910cb1ad6a7ed20feeba67d4d697d80db1a2d21c17b1c00e
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -9,13 +9,16 @@ EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
 FALLA: indice-git means Git could not list the tracked files to check for secrets.
 Tracked secret names are exempt only when their final suffix is .example (case-insensitive).
+Diagnostics redact identifiers without changing the paths or identities being checked.
 """
 import argparse
+from getpass import getuser
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import traceback
 
 TOPE_FILAS = 120
 TOPE_BYTES = 12000
@@ -33,6 +36,35 @@ EXENCIONES = {
         "reglas_exentas": ["centro", "engram"],
     },
 }
+
+
+def redactar_diagnostico(texto):
+    """Oculta identificadores en diagnósticos; no modifica los datos que se validan."""
+    inicio = r"(?<![^\s'\"=:(\[<{])"
+    fin = r"(?=$|[/\\\s'\":)\]}>;,])"
+    try:
+        casa = Path.home()
+    except RuntimeError:
+        pass
+    else:
+        if casa.is_absolute() and casa != Path(casa.anchor):
+            texto = re.sub(inicio + re.escape(str(casa)) + fin, "~", texto)
+
+    texto = re.sub(r"[\w%+-]+(?:[.'][\w%+-]+)*@[\w-]+(?:\.[\w-]+)*", "<correo>", texto)
+    try:
+        usuario = getuser()
+    except (ImportError, KeyError, OSError):
+        return texto
+    if not usuario:
+        return texto
+    cuenta = re.escape(usuario)
+    # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
+    return re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+
+
+class ParserEsqueleto(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(redactar_diagnostico(message))
 
 
 def es_repo(repo):
@@ -93,7 +125,7 @@ def leer_engram(repo):
     except FileNotFoundError:
         return {}, "engram.json no existe"
     except (OSError, ValueError) as exc:
-        return {}, f"engram.json ilegible: {exc}"
+        return {}, f"engram.json ilegible: {redactar_diagnostico(str(exc))}"
     if not isinstance(engram, dict):
         return {}, "engram.json ilegible: se esperaba un objeto"
     return engram, ""
@@ -118,7 +150,7 @@ def revisar(repo, esperado, reglas_exentas, engram, error_engram):
         if not esperado:
             fallas.append("engram.json no coincide con ningún remoto configurado")
         elif engram.get("remote") != esperado or engram.get("project") != esperado.split("/")[-1]:
-            fallas.append(f"engram.json no coincide con el remoto '{esperado}'")
+            fallas.append(f"engram.json no coincide con el remoto '{redactar_diagnostico(esperado)}'")
     plantilla = repo / "odd/tasks/_plantilla.md"
     texto = plantilla.read_text(encoding="utf-8") if plantilla.is_file() else ""
     for titulo in ("## Specs", "## Tasks", "## Log"):
@@ -164,15 +196,16 @@ def revisar_secretos(repo):
     except subprocess.CalledProcessError:
         fallas.append("indice-git: git ls-files falló; no se pudieron comprobar los archivos rastreados")
     else:
-        fallas.extend(f"archivo de secretos ya rastreado: {ruta}" for ruta in rastreados)
+        fallas.extend(f"archivo de secretos ya rastreado: {redactar_diagnostico(ruta)}" for ruta in rastreados)
     return fallas
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(
+    parser = ParserEsqueleto(
         description="Verifica el esqueleto heredable de un repositorio.",
         epilog="FALLA: indice-git indica que Git no pudo listar los archivos rastreados.",
     )
+    parser.prog = redactar_diagnostico(parser.prog)
     parser.add_argument("repo", type=Path, nargs="?", help="ruta al repositorio")
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--remote", metavar="owner/name", help="identidad del repositorio; si se omite, usa Git")
@@ -189,10 +222,10 @@ def main(argv):
 
     repo = args.repo
     if not repo.is_dir():
-        print(f"FALLA: {repo} no es un directorio")
+        print(f"FALLA: {redactar_diagnostico(str(repo))} no es un directorio")
         return 1
     if not es_repo(repo):
-        print(f"FALLA: {repo} no es un repositorio Git (git rev-parse --show-toplevel falló); "
+        print(f"FALLA: {redactar_diagnostico(str(repo))} no es un repositorio Git (git rev-parse --show-toplevel falló); "
               "las reglas de .gitignore y de remoto no se pueden evaluar")
         return 1
     engram, error_engram = leer_engram(repo)
@@ -214,7 +247,8 @@ def main(argv):
         if exencion:
             reglas_exentas = exencion["reglas_exentas"]
             razon = " ".join(exencion["razon"].split())
-            print(f"EXENCIÓN: {esperado} ({', '.join(reglas_exentas)}): {razon}")
+            print(f"EXENCIÓN: {redactar_diagnostico(esperado)} ({', '.join(reglas_exentas)}): "
+                  f"{redactar_diagnostico(razon)}")
     fallas += revisar(repo, esperado, reglas_exentas, engram, error_engram)
     for f in fallas:
         print(f"FALLA: {f}")
@@ -227,6 +261,7 @@ def self_test():
     """Exercise the CLI with isolated repos and an in-memory exemption registry."""
     from contextlib import redirect_stderr, redirect_stdout
     from io import StringIO
+    import os
     from tempfile import TemporaryDirectory
     import unittest
     from unittest.mock import patch
@@ -241,6 +276,9 @@ def self_test():
             tmp = TemporaryDirectory()
             self.addCleanup(tmp.cleanup)
             self.repo = Path(tmp.name)
+            identidad = patch.dict(os.environ, LOGNAME="skeleton-fixture-account")
+            identidad.start()
+            self.addCleanup(identidad.stop)
             self.git("init", "-q")
             self.git("remote", "add", "origin", "https://github.com/upstream/demo.git")
             (self.repo / "AGENTS.md").write_text("## Centro\nSegundo Cerebro\n", encoding="utf-8")
@@ -258,10 +296,10 @@ def self_test():
                 json.dumps({"remote": remoto, "project": remoto.split("/")[-1]}), encoding="utf-8"
             )
 
-        def salida(self, rc, *lineas, args=()):
+        def salida(self, rc, *lineas, args=(), repo=None):
             stdout, stderr = StringIO(), StringIO()
             with redirect_stdout(stdout), redirect_stderr(stderr):
-                codigo = main([str(self.repo), *args])
+                codigo = main([str(self.repo if repo is None else repo), *args])
             self.assertEqual((codigo, stdout.getvalue(), stderr.getvalue()),
                              (rc, "\n".join(lineas) + "\n", ""))
 
@@ -293,6 +331,55 @@ def self_test():
             (self.repo / privado).touch()
             self.git("add", "--force", "--", privado)
             self.salida(1, f"FALLA: archivo de secretos ya rastreado: {privado}")
+
+        def test_diagnostico_oculta_correo(self):
+            self.engram("upstream/demo")
+            privado = "config/fixture.reader+parity@example.invalid/nested/.env"
+            ruta = self.repo / privado
+            ruta.parent.mkdir(parents=True)
+            ruta.touch()
+            self.git("add", "--force", "--", privado)
+            self.salida(1, "FALLA: archivo de secretos ya rastreado: config/<correo>/nested/.env")
+
+        def test_diagnostico_oculta_casa(self):
+            casa = self.repo / "fixture-home"
+            with patch.dict(os.environ, HOME=str(casa)):
+                self.salida(1, "FALLA: ~/work/repo no es un directorio", repo=casa / "work/repo")
+
+        def test_diagnostico_oculta_segmento_usuario(self):
+            self.engram("upstream/demo")
+            privado = "config/fixture-login/fixture-login-suffix/.env"
+            ruta = self.repo / privado
+            ruta.parent.mkdir(parents=True)
+            ruta.touch()
+            self.git("add", "--force", "--", privado)
+            with patch.dict(os.environ, LOGNAME="fixture-login"):
+                self.salida(1, "FALLA: engram.json no coincide con el remoto '<usuario>/demo'",
+                            "FALLA: archivo de secretos ya rastreado: config/<usuario>/fixture-login-suffix/.env",
+                            args=("--remote", "fixture-login/demo"))
+
+        def test_error_de_argumentos_oculta_correo(self):
+            uso = "usage: skeleton.py [-h] [--remote owner/name | --self-test] [repo]\n"
+            for argumento, esperado in (("extra/control", "extra/control"),
+                                        ("extra/fixture.reader@example.invalid", "extra/<correo>")):
+                with self.subTest(esperado=esperado):
+                    stdout, stderr = StringIO(), StringIO()
+                    with patch.object(sys, "argv", ["skeleton.py"]), patch.dict(os.environ, COLUMNS="80"):
+                        with redirect_stdout(stdout), redirect_stderr(stderr), self.assertRaises(SystemExit) as salida:
+                            main([str(self.repo), argumento])
+                    self.assertEqual((salida.exception.code, stdout.getvalue(), stderr.getvalue()),
+                                     (2, "", uso + f"skeleton.py: error: unrecognized arguments: {esperado}\n"))
+
+        def test_traceback_oculta_casa(self):
+            script = self.repo / "skeleton.py"
+            script.write_bytes(Path(__file__).read_bytes())
+            (self.repo / "AGENTS.md").write_bytes(b"\xff")
+            resultado = subprocess.run([sys.executable, "-B", str(script), str(self.repo)],
+                                       env={**os.environ, "HOME": str(self.repo)}, capture_output=True, text=True)
+            self.assertEqual((resultado.returncode, resultado.stdout), (1, ""))
+            self.assertIn('File "~/skeleton.py"', resultado.stderr)
+            self.assertIn("UnicodeDecodeError:", resultado.stderr)
+            self.assertNotIn(str(self.repo), resultado.stderr)
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")
@@ -338,8 +425,15 @@ def self_test():
                             "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro")
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(SkeletonTest)
-    return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+    informe = StringIO()
+    resultado = unittest.TextTestRunner(stream=informe, verbosity=2).run(suite)
+    print(redactar_diagnostico(informe.getvalue()), end="", file=sys.stderr)
+    return 0 if resultado.wasSuccessful() else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception:
+        print(redactar_diagnostico(traceback.format_exc()), end="", file=sys.stderr)
+        sys.exit(1)
