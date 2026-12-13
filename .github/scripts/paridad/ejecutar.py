@@ -12,13 +12,12 @@ slug ASCII en minúsculas: [a-z0-9][a-z0-9-]*. En un caso con salida 0
 
 Requiere Git y Python 3; para --lang js, también Node. La copia recibe solo la
 ruta del repo. Salidas del runner: 0 paridad, 1 divergencia, 2 error de ejecución.
-El texto libre se resume con líneas, reglas reconocidas y un prefijo SHA-256.
-ESQUELETO_DIAGNOSTICO_COMPLETO=1 muestra detalle enmascarado solo en local, nunca
-en CI. El stderr del verificador bajo ROJO siempre se resume.
+ROJO solo informa el ID del caso, códigos, reglas y conteos. No imprime rutas
+ni salida del verificador, aun si se solicita detalle al verificador.
 """
 
 import argparse
-from getpass import getuser
+from collections import Counter
 from hashlib import sha256
 import json
 import os
@@ -27,7 +26,6 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import traceback
 
 AQUI = Path(__file__).resolve().parent
 PREFIJO = "FALLA: "
@@ -38,7 +36,7 @@ PATRONES = {
     "plantilla-log": r"odd/tasks/_plantilla\.md sin ['«]## Log\b",
     "secretos-variantes": (
         r"\.gitignore no ignora (?:'\.env\.\*'(?: \(probado con \.env\.production\))?"
-        r"|'\.env\.production')$"
+        r"|'\.env\.production')(?:; cantidad=[0-9]+)?$"
     ),
     "secreto-rastreado": r"archivo de secretos ya rastreado:",
     "indice-git": r"indice-git:",
@@ -47,74 +45,12 @@ PATRONES = {
 REGLAS = set(PATRONES) | {"remoto-barra"}
 
 
-SEGMENTO_SEGURO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
-AVISO_DIAGNOSTICO = "ESQUELETO_DIAGNOSTICO_COMPLETO=1: detalle enmascarado solo para uso local, nunca en CI."
-
-
-# El runner debe funcionar sin verificar.py adyacente; mantener estas funciones iguales al canon.
-def modo_completo():
-    return os.environ.get("ESQUELETO_DIAGNOSTICO_COMPLETO") == "1"
-
-
-def usuario_actual():
-    try:
-        return getuser()
-    except (ImportError, KeyError, OSError):
-        return None
-
-
-def ruta_visible(ruta):
-    if modo_completo():
-        return redactar_diagnostico(str(ruta))
-    ruta = ruta.as_posix() if isinstance(ruta, Path) else ruta
-    raiz = "/" if ruta.startswith("/") else ""
-    partes = ruta.lstrip("/")
-    usuario = usuario_actual()
-    return raiz + ("/".join(
-        segmento if usuario and segmento != usuario and SEGMENTO_SEGURO.fullmatch(segmento) else "<seg>"
-        for segmento in partes.split("/")
-    ) if partes else "")
-
-
-def resumir_diagnostico(texto, reglas=(), *, cantidad=None):
-    ids = ",".join(sorted(set(reglas))) or "-"
-    huella = sha256(texto.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
-    lineas = len(texto.splitlines()) if cantidad is None else cantidad
-    return f"líneas={lineas} reglas={ids} sha256={huella}"
-
-
-def diagnostico(texto, reglas=()):
-    return redactar_diagnostico(texto) if modo_completo() else resumir_diagnostico(texto, reglas)
-
-
-def redactar_diagnostico(texto):
-    """Segunda capa para el detalle local; no modifica los datos que se validan."""
-    inicio = r"(?<![^\s'\"=:(\[<{])"
-    fin = r"(?=$|[/\\\s'\":)\]}>;,])"
-    try:
-        casa = Path.home()
-    except RuntimeError:
-        pass
-    else:
-        if casa.is_absolute() and casa != Path(casa.anchor):
-            texto = re.sub(inicio + re.escape(str(casa)) + fin, "~", texto)
-
-    texto = re.sub(r"[\w%+-]+(?:[.'][\w%+-]+)*@[\w-]+(?:\.[\w-]+)*", "<correo>", texto)
-    usuario = usuario_actual()
-    if usuario:
-        cuenta = re.escape(usuario)
-        # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
-        texto = re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
-
-    # Siete dígitos o más; los espacios no incluyen saltos de línea.
-    return re.sub(r"(?:\+ *)?(?:\( *)?\d(?:[ .()-]*\d){6,}\)?", "<telefono>", texto)
-
 class ParserParidad(argparse.ArgumentParser):
-    def error(self, message):
-        super().error(diagnostico(message, reglas_vistas(message)))
+    def error(self, _message):
+        super().error("argumentos inválidos")
 
-    def error_ruta(self, ruta):
-        super().error(f"no existe el verificador: {ruta_visible(ruta)}")
+    def error_verificador_ausente(self):
+        super().error("no existe el verificador")
 
 
 def cargar_casos():
@@ -172,7 +108,7 @@ def correr_caso(caso, comando):
         for nombre, valor in caso["archivos"].items():
             ruta = Path(nombre)
             if not ruta.parts or ruta.anchor or ".." in ruta.parts or ".git" in ruta.parts:
-                raise ValueError(f"ruta de fixture inválida: {nombre}")
+                raise ValueError("ruta de fixture inválida")
             destino = repo / ruta
             destino.parent.mkdir(parents=True, exist_ok=True)
             texto = valor if isinstance(valor, str) else valor["texto"] + valor["repetir"] * valor["veces"]
@@ -205,24 +141,21 @@ def regla_de_linea(linea):
     return None
 
 
-def reglas_vistas(texto):
-    return {regla for linea in texto.splitlines() if (regla := regla_de_linea(linea))}
-
-
 def diferencias(caso, resultado):
     # Para casos positivos, reglas nombra la capacidad, no una FALLA: esperada.
     esperadas = set(caso["reglas"]) if caso["salida"] else set()
-    vistas = set()
-    sin_id_stdout, sin_id_stderr = [], []
-    for texto, desconocidas in ((resultado.stdout, sin_id_stdout), (resultado.stderr, sin_id_stderr)):
-        for linea in texto.splitlines(keepends=True):
+    conteos = Counter()
+    sin_id = 0
+    for texto in (resultado.stdout, resultado.stderr):
+        for linea in texto.splitlines():
             if linea.startswith(PREFIJO):
                 regla = regla_de_linea(linea)
                 if regla is None:
-                    desconocidas.append(linea)
+                    sin_id += 1
                 else:
-                    vistas.add(regla)
+                    conteos[regla] += 1
 
+    vistas = set(conteos)
     cambios = []
     if resultado.returncode != caso["salida"]:
         cambios.append(f"salida esperada {caso['salida']}, obtenida {resultado.returncode}")
@@ -230,56 +163,43 @@ def diferencias(caso, resultado):
         cambios.append("faltan FALLA: " + ", ".join(sorted(esperadas - vistas)))
     if vistas - esperadas:
         cambios.append("FALLA: inesperadas: " + ", ".join(sorted(vistas - esperadas)))
-    desconocidas = sin_id_stdout + sin_id_stderr
-    if desconocidas:
-        if modo_completo():
-            detalles = [redactar_diagnostico(linea.splitlines()[0]) for linea in sin_id_stdout]
-            if sin_id_stderr:
-                detalles.append("stderr: " + resumir_diagnostico("".join(sin_id_stderr)))
-            detalle = "; ".join(detalles)
-        else:
-            # Al unir flujos, el último renglón de stdout puede no terminar en salto.
-            detalle = resumir_diagnostico("".join(desconocidas), cantidad=len(desconocidas))
-        cambios.append("líneas sin ID: " + detalle)
+    if sin_id:
+        cambios.append(f"líneas sin ID: {sin_id}")
+    if cambios and conteos:
+        cambios.append("reglas vistas: " + ", ".join(f"{regla}={conteos[regla]}" for regla in sorted(conteos)))
     return cambios
 
 
 def main():
     parser = ParserParidad(prog="ejecutar.py", description="Compara un verificador con los casos del canon.",
-                           epilog=AVISO_DIAGNOSTICO + " El stderr del verificador se resume siempre.")
+                           epilog="Los informes no muestran rutas ni salida del verificador, en ningún modo.")
     parser.add_argument("script", type=Path, help="ruta al verificador que se probará")
     parser.add_argument("--lang", choices=("py", "js"), required=True,
                         help="intérprete de la copia: Python o Node")
     args = parser.parse_args()
     script = args.script.expanduser().resolve()
     if not script.is_file():
-        parser.error_ruta(script)
+        parser.error_verificador_ausente()
     interprete = [sys.executable, "-B"] if args.lang == "py" else ["node"]
     comando = [*interprete, str(script)]
 
-    contexto = "casos.json"
+    id_caso = None
     try:
         casos = cargar_casos()
         fallidos = 0
         for caso in casos:
-            contexto = caso["id"]
+            id_caso = caso["id"]
             resultado = correr_caso(caso, comando)
             cambios = diferencias(caso, resultado)
             if cambios:
                 fallidos += 1
                 objetivo = ", ".join(caso["reglas"]) or "control conforme"
-                print(f"ROJO {contexto} [{objetivo}]: " + "; ".join(cambios))
-                if resultado.stderr:
-                    print(resumir_diagnostico(resultado.stderr, reglas_vistas(resultado.stderr)), file=sys.stderr)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        detalle = exc.stderr if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else ""
-        if modo_completo():
-            detalle = detalle.strip()
-        mensaje = str(exc)
-        reglas = reglas_vistas(mensaje) | reglas_vistas(detalle)
-        if detalle:
-            mensaje += f": {detalle}"
-        print(f"ERROR {contexto}: {diagnostico(mensaje, reglas)}", file=sys.stderr)
+                print(f"ROJO {id_caso} [{objetivo}]: " + "; ".join(cambios))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        if id_caso is None:
+            print("ERROR fixture: no se pudo leer o validar", file=sys.stderr)
+        else:
+            print(f"ERROR {id_caso}: no se pudo ejecutar el caso", file=sys.stderr)
         return 2
 
     print(f"Paridad: {len(casos) - fallidos}/{len(casos)} casos")
@@ -290,6 +210,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:
-        detalle = traceback.format_exc()
-        print(diagnostico(detalle, reglas_vistas(detalle)), end="" if modo_completo() else "\n", file=sys.stderr)
+        print("ERROR: no se pudo completar la paridad", file=sys.stderr)
         sys.exit(1)
