@@ -1,4 +1,4 @@
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; hardening from 79175b2cef.
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 807a6c170496…
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -7,6 +7,8 @@ against any configured Git remote is accepted.
 Caps follow _meta/config/topes-documentos.json (AGENTS.md: 120 lines, 12000 bytes).
 EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
+FALLA: indice-git means Git could not list the tracked files to check for secrets.
+Tracked secret names are exempt only when their final suffix is .example (case-insensitive).
 """
 import argparse
 import json
@@ -135,21 +137,20 @@ def ignorado(repo, nombre):
 
 def rastreados_secretos(repo):
     """Tracked secret env files, excluding the versionable examples. Names only, never contents."""
-    base = "." + "env"
-    r = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True)
-    if r.returncode != 0:
-        return []
+    base = ".env"
+    r = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"],
+                       check=True, capture_output=True, text=True)
     salida = []
     for ruta in r.stdout.split("\0"):
         nombre = ruta.rsplit("/", 1)[-1].lower()
-        if nombre.startswith(base) and ".example" not in nombre:
+        if nombre.startswith(base) and not nombre.endswith(".example"):
             salida.append(ruta)
     return salida
 
 
 def revisar_secretos(repo):
     """Every repo must ignore its secrets file and variants, but keep the example tracked."""
-    base = "." + "env"
+    base = ".env"
     fallas = []
     if not (repo / ".gitignore").is_file():
         return [".gitignore no existe: debe ignorar " + base + " y " + base + ".*"]
@@ -158,13 +159,20 @@ def revisar_secretos(repo):
             fallas.append(f".gitignore no ignora '{patron}' (probado con {nombre})")
     if ignorado(repo, base + ".example"):
         fallas.append(f".gitignore ignora '{base}.example' (debe poder versionarse)")
-    for ruta in rastreados_secretos(repo):
-        fallas.append(f"archivo de secretos ya rastreado: {ruta}")
+    try:
+        rastreados = rastreados_secretos(repo)
+    except subprocess.CalledProcessError:
+        fallas.append("indice-git: git ls-files falló; no se pudieron comprobar los archivos rastreados")
+    else:
+        fallas.extend(f"archivo de secretos ya rastreado: {ruta}" for ruta in rastreados)
     return fallas
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description="Verifica el esqueleto heredable de un repositorio.")
+    parser = argparse.ArgumentParser(
+        description="Verifica el esqueleto heredable de un repositorio.",
+        epilog="FALLA: indice-git indica que Git no pudo listar los archivos rastreados.",
+    )
     parser.add_argument("repo", type=Path, nargs="?", help="ruta al repositorio")
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--remote", metavar="owner/name", help="identidad del repositorio; si se omite, usa Git")
@@ -239,7 +247,7 @@ def self_test():
             plantilla = self.repo / "odd/tasks/_plantilla.md"
             plantilla.parent.mkdir(parents=True)
             plantilla.write_text("## Specs\n## Tasks\n## Log\n", encoding="utf-8")
-            base = "." + "env"
+            base = ".env"
             (self.repo / ".gitignore").write_text(f"{base}\n{base}.*\n!{base}.example\n", encoding="utf-8")
 
         def git(self, *args):
@@ -275,13 +283,26 @@ def self_test():
 
         def test_secreto_rastreado_no_incluye_ejemplo_en_mayusculas(self):
             self.engram("upstream/demo")
-            base = "." + "env"
+            base = ".env"
             ejemplo = base + ".EXAMPLE"
             privado = "config/" + base + ".production"
             (self.repo / ejemplo).touch()
             self.git("add", "--force", "--", ejemplo)
             self.salida(0, self.ok)
             (self.repo / "config").mkdir()
+            (self.repo / privado).touch()
+            self.git("add", "--force", "--", privado)
+            self.salida(1, f"FALLA: archivo de secretos ya rastreado: {privado}")
+
+        def test_indice_git_corrupto(self):
+            self.engram("upstream/demo")
+            with (self.repo / ".git/index").open("xb") as indice:
+                indice.write(b"not a valid Git index\n")
+            self.salida(1, "FALLA: indice-git: git ls-files falló; no se pudieron comprobar los archivos rastreados")
+
+        def test_marcador_example_no_final_no_exime_el_archivo(self):
+            self.engram("upstream/demo")
+            privado = ".env.example.local"
             (self.repo / privado).touch()
             self.git("add", "--force", "--", privado)
             self.salida(1, f"FALLA: archivo de secretos ya rastreado: {privado}")

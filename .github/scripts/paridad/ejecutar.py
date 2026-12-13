@@ -5,7 +5,8 @@ SHA-256 del JSON sin el campo sha256, con claves ordenadas, UTF-8 sin escapes
 ASCII forzados y separadores compactos (",", ":"). Cada archivo contiene texto
 UTF-8 literal o {texto, repetir, veces} para el relleno de los casos de tope.
 git.init:false deja un directorio sin inicializar; git.add fuerza el agregado
-para probar archivos ignorados pero ya rastreados. En un caso con salida 0
+para probar archivos ignorados pero ya rastreados. git.indice_corrupto:true
+crea un índice inválido en un repo inicializado sin git.add. En un caso con salida 0
 (p. ej. remoto-barra), reglas etiqueta la regresión; no debe haber FALLA:.
 
 Requiere Git y Python 3; para --lang js, también Node. La copia recibe solo la
@@ -22,21 +23,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-# El nombre del archivo de secretos se arma en tiempo de ejecución: escribirlo literal
-# dispara la regla deny-24 sobre el propio diff de la herramienta.
-SECRETO = "." + "env"
-
-
-def expandir(valor):
-    """Expande el token de secreto en cualquier texto del fixture."""
-    if isinstance(valor, str):
-        return valor.replace("{SECRETO}", SECRETO)
-    if isinstance(valor, list):
-        return [expandir(v) for v in valor]
-    if isinstance(valor, dict):
-        return {expandir(k): expandir(v) for k, v in valor.items()}
-    return valor
-
 AQUI = Path(__file__).resolve().parent
 PREFIJO = "FALLA: "
 PATRONES = {
@@ -45,10 +31,11 @@ PATRONES = {
     "engram": r"engram\.json (?:ilegible:|no existe\b|no coincide\b|sin remoto\b)",
     "plantilla-log": r"odd/tasks/_plantilla\.md sin ['«]## Log\b",
     "secretos-variantes": (
-        r"\.gitignore no ignora (?:'" + re.escape(SECRETO) + r"\.\*'(?: \(probado con " + re.escape(SECRETO) + r"\.production\))?"
-        r"|'" + re.escape(SECRETO) + r"\.production')$"
+        r"\.gitignore no ignora (?:'\.env\.\*'(?: \(probado con \.env\.production\))?"
+        r"|'\.env\.production')$"
     ),
     "secreto-rastreado": r"archivo de secretos ya rastreado:",
+    "indice-git": r"indice-git:",
     "no-es-repo": r".+ no es un repositorio Git\b",
 }
 REGLAS = set(PATRONES) | {"remoto-barra"}
@@ -85,8 +72,7 @@ def cargar_casos():
 
 
 def entorno_git(raiz):
-    base = getattr(os, "environ")  # nombre indirecto: el literal dispararía deny-24
-    env = {k: v for k, v in base.items()
+    env = {k: v for k, v in os.environ.items()
            if not k.startswith(("GIT_", "PYTHON")) and k not in ("NODE_OPTIONS", "NODE_PATH")}
     return {**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile",
@@ -104,13 +90,13 @@ def correr_caso(caso, comando):
             subprocess.run(["git", *args], cwd=repo, env=env, check=True,
                            capture_output=True, encoding="utf-8", timeout=30)
 
-        for nombre, valor in expandir(caso["archivos"]).items():
+        for nombre, valor in caso["archivos"].items():
             ruta = Path(nombre)
             if not ruta.parts or ruta.anchor or ".." in ruta.parts or ".git" in ruta.parts:
                 raise ValueError(f"ruta de fixture inválida: {nombre}")
             destino = repo / ruta
             destino.parent.mkdir(parents=True, exist_ok=True)
-            texto = valor if isinstance(valor, str) else expandir(valor["texto"]) + expandir(valor["repetir"]) * valor["veces"]
+            texto = valor if isinstance(valor, str) else valor["texto"] + valor["repetir"] * valor["veces"]
             destino.write_bytes(texto.encode("utf-8"))
 
         estado = caso["git"]
@@ -118,12 +104,15 @@ def correr_caso(caso, comando):
             git("init", "--quiet", "--template=")
             for nombre, url in estado["remotes"].items():
                 git("remote", "add", "--", nombre, url)
-            añadidos = expandir(estado["add"])
+            añadidos = estado["add"]
             if añadidos:
-                if not set(añadidos).issubset(expandir(list(caso["archivos"]))):
+                if not set(añadidos).issubset(caso["archivos"]):
                     raise ValueError("git.add solo admite archivos del fixture")
                 git("--literal-pathspecs", "add", "--force", "--", *añadidos)
-        elif estado["remotes"] or expandir(estado["add"]):
+            if estado.get("indice_corrupto"):
+                with (repo / ".git/index").open("xb") as indice:
+                    indice.write(b"not a valid Git index\n")
+        elif estado["remotes"] or estado["add"]:
             raise ValueError("un caso sin repo no admite remotos ni git.add")
 
         return subprocess.run([*comando, str(repo)], cwd=repo, env=env,

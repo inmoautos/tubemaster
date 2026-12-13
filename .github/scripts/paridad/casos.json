@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "canon": "b31a86b12c5865c25317fa8dc13f1aea792b31b1d726678505c103ee1133e5b7",
+  "canon": "807a6c1704963e93576ef1b2a7a39ad8ecaf2f5ebb308d9231d95c2ab612d6d9",
   "casos": [
     {
       "id": "repo-conforme",
@@ -8,7 +8,7 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -29,7 +29,7 @@
         },
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -52,7 +52,7 @@
         },
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -71,7 +71,7 @@
         "AGENTS.md": "## Otro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -90,7 +90,7 @@
         "AGENTS.md": "# Demo\n\n```\n## Centro\n```\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -108,7 +108,7 @@
       "archivos": {
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -127,7 +127,7 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"otro\",\"remote\":\"fixture/otro\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -146,7 +146,7 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -165,7 +165,7 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.local\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.local\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -184,15 +184,15 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n",
-        "{SECRETO}": ""
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        ".env": ""
       },
       "git": {
         "remotes": {
           "origin": "https://github.com/fixture/paridad-demo.git"
         },
         "add": [
-          "{SECRETO}"
+          ".env"
         ]
       },
       "salida": 1,
@@ -201,12 +201,32 @@
       ]
     },
     {
+      "id": "indice-git-corrupto",
+      "archivos": {
+        "AGENTS.md": "## Centro\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
+      },
+      "git": {
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        },
+        "add": [],
+        "indice_corrupto": true
+      },
+      "salida": 1,
+      "reglas": [
+        "indice-git"
+      ]
+    },
+    {
       "id": "no-es-repo",
       "archivos": {
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "init": false,
@@ -224,7 +244,7 @@
         "AGENTS.md": "## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n",
-        ".gitignore": "{SECRETO}\n{SECRETO}.*\n!{SECRETO}.example\n"
+        ".gitignore": ".env\n.env.*\n!.env.example\n"
       },
       "git": {
         "remotes": {
@@ -238,6 +258,5 @@
       ]
     }
   ],
-  "nota_secretos": "Los casos usan el token {SECRETO}; el runner lo expande en tiempo de ejecución para no escribir el nombre literal.",
-  "sha256": "3d01c958230e15ad39ff8089e94a2a71ab970011b02e9afde491bb623b733322"
+  "sha256": "07d729f2cd383a7dfce6ecc58f9ef552de1442e230bb3166499ab62f95d15fc6"
 }
