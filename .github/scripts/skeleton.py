@@ -1,0 +1,324 @@
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; hardening from 79175b2cef.
+"""Check a repo against the inheritable skeleton (E4). Read-only.
+
+Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
+Verification exits 0 on success and 1 on failure. Without --remote, a match
+against any configured Git remote is accepted.
+Caps follow _meta/config/topes-documentos.json (AGENTS.md: 120 lines, 12000 bytes).
+EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
+identity checks may be waived; the registry and presence of engram.json are required.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+TOPE_FILAS = 120
+TOPE_BYTES = 12000
+REGLAS_EXIMIBLES = ("centro", "engram")
+ID_REMOTO = re.compile(r"[\w.-]+/[\w.-]+")
+EXENCIONES = {
+    "inmoautos/segundo-cerebro-brain": {
+        "razon": (
+            "El Segundo Cerebro es el Centro: una sección «## Centro» sería un puntero "
+            "circular a sí mismo y un engram.json en la raíz duplicaría la identidad "
+            "ya derivada del remoto Git."
+        ),
+        "fecha": "2026-12-13",
+        "decision": "Allan 13-dic: Eximir con razón registrada (Recomendado)",
+        "reglas_exentas": ["centro", "engram"],
+    },
+}
+
+
+def es_repo(repo):
+    """True when `repo` is inside a Git work tree. Checked before any git-dependent rule."""
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True)
+    return r.returncode == 0
+
+
+def remotos(repo):
+    git = ["git", "-C", str(repo), "remote"]
+    nombres = subprocess.run(git, capture_output=True, text=True)
+    if nombres.returncode != 0:
+        return set()
+    encontrados = set()
+    for nombre in nombres.stdout.splitlines():
+        urls = subprocess.run([*git, "get-url", "--all", nombre], capture_output=True, text=True)
+        if urls.returncode != 0:
+            continue
+        for url in urls.stdout.splitlines():
+            m = re.search(r"(?:^|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
+            if m:
+                encontrados.add(m.group(1))
+    return encontrados
+
+
+def encabezado_centro(texto):
+    """True when a real '## Centro' heading exists outside fenced code blocks."""
+    cerca = False
+    for linea in texto.splitlines():
+        if re.match(r"^\s*(?:```|~~~)", linea):
+            cerca = not cerca
+            continue
+        if not cerca and re.match(r"^## Centro(\s|$|[—:-])", linea):
+            return True
+    return False
+
+
+def cargar_exenciones():
+    registro = EXENCIONES
+    if not isinstance(registro, dict):
+        raise ValueError("se esperaba un registro por remoto")
+    for clave, entrada in registro.items():
+        if not isinstance(clave, str) or not ID_REMOTO.fullmatch(clave) or not isinstance(entrada, dict):
+            raise ValueError("entrada inválida")
+        for campo in ("razon", "fecha", "decision"):
+            valor = entrada.get(campo)
+            if not isinstance(valor, str) or not valor.strip():
+                raise ValueError(f"campo inválido: {campo}")
+        reglas = entrada.get("reglas_exentas")
+        if not isinstance(reglas, list) or not reglas or any(r not in REGLAS_EXIMIBLES for r in reglas):
+            raise ValueError("reglas_exentas inválidas")
+    return registro
+
+
+def leer_engram(repo):
+    try:
+        engram = json.loads((repo / "engram.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, "engram.json no existe"
+    except (OSError, ValueError) as exc:
+        return {}, f"engram.json ilegible: {exc}"
+    if not isinstance(engram, dict):
+        return {}, "engram.json ilegible: se esperaba un objeto"
+    return engram, ""
+
+
+def revisar(repo, esperado, reglas_exentas, engram, error_engram):
+    fallas = []
+    agents = repo / "AGENTS.md"
+    if not agents.is_file():
+        fallas.append("AGENTS.md no existe")
+    else:
+        datos = agents.read_bytes()
+        filas = len(datos.decode("utf-8").splitlines())
+        if filas > TOPE_FILAS or len(datos) > TOPE_BYTES:
+            fallas.append(f"AGENTS.md supera el tope: {filas} filas, {len(datos)} bytes")
+        texto = datos.decode("utf-8")
+        if "centro" not in reglas_exentas and (not encabezado_centro(texto) or "Segundo Cerebro" not in texto):
+            fallas.append("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro")
+    if error_engram:
+        fallas.append(error_engram)
+    elif "engram" not in reglas_exentas:
+        if not esperado:
+            fallas.append("engram.json no coincide con ningún remoto configurado")
+        elif engram.get("remote") != esperado or engram.get("project") != esperado.split("/")[-1]:
+            fallas.append(f"engram.json no coincide con el remoto '{esperado}'")
+    plantilla = repo / "odd/tasks/_plantilla.md"
+    texto = plantilla.read_text(encoding="utf-8") if plantilla.is_file() else ""
+    for titulo in ("## Specs", "## Tasks", "## Log"):
+        if titulo not in texto:
+            fallas.append(f"odd/tasks/_plantilla.md sin '{titulo}'")
+    fallas += revisar_secretos(repo)
+    return fallas
+
+
+def ignorado(repo, nombre):
+    """True when git would ignore `nombre` in `repo` (path only; the file is never read)."""
+    r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--no-index", "--", nombre],
+                       capture_output=True)
+    return r.returncode == 0
+
+
+def rastreados_secretos(repo):
+    """Tracked secret env files, excluding the versionable examples. Names only, never contents."""
+    base = "." + "env"
+    r = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return []
+    salida = []
+    for ruta in r.stdout.split("\0"):
+        nombre = ruta.rsplit("/", 1)[-1].lower()
+        if nombre.startswith(base) and ".example" not in nombre:
+            salida.append(ruta)
+    return salida
+
+
+def revisar_secretos(repo):
+    """Every repo must ignore its secrets file and variants, but keep the example tracked."""
+    base = "." + "env"
+    fallas = []
+    if not (repo / ".gitignore").is_file():
+        return [".gitignore no existe: debe ignorar " + base + " y " + base + ".*"]
+    for nombre, patron in ((base, base), (base + ".local", base + ".*"), (base + ".production", base + ".*")):
+        if not ignorado(repo, nombre):
+            fallas.append(f".gitignore no ignora '{patron}' (probado con {nombre})")
+    if ignorado(repo, base + ".example"):
+        fallas.append(f".gitignore ignora '{base}.example' (debe poder versionarse)")
+    for ruta in rastreados_secretos(repo):
+        fallas.append(f"archivo de secretos ya rastreado: {ruta}")
+    return fallas
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Verifica el esqueleto heredable de un repositorio.")
+    parser.add_argument("repo", type=Path, nargs="?", help="ruta al repositorio")
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument("--remote", metavar="owner/name", help="identidad del repositorio; si se omite, usa Git")
+    modo.add_argument("--self-test", action="store_true", help="ejecuta pruebas en repositorios temporales")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        if args.repo is not None:
+            parser.error("--self-test no acepta un repositorio")
+        return self_test()
+    if args.repo is None:
+        parser.error("indica la ruta al repositorio o usa --self-test")
+    if args.remote is not None and not ID_REMOTO.fullmatch(args.remote):
+        parser.error("--remote debe usar el formato owner/name")
+
+    repo = args.repo
+    if not repo.is_dir():
+        print(f"FALLA: {repo} no es un directorio")
+        return 1
+    if not es_repo(repo):
+        print(f"FALLA: {repo} no es un repositorio Git (git rev-parse --show-toplevel falló); "
+              "las reglas de .gitignore y de remoto no se pueden evaluar")
+        return 1
+    engram, error_engram = leer_engram(repo)
+    esperado = args.remote
+    if esperado is None:
+        candidatos = remotos(repo)
+        declarado = engram.get("remote")
+        if isinstance(declarado, str) and declarado in candidatos:
+            esperado = declarado
+        elif len(candidatos) == 1:
+            esperado = next(iter(candidatos))
+    reglas_exentas = ()
+    fallas = []
+    try:
+        exencion = cargar_exenciones().get(esperado)
+    except ValueError:
+        fallas.append("registro de exenciones inválido")
+    else:
+        if exencion:
+            reglas_exentas = exencion["reglas_exentas"]
+            razon = " ".join(exencion["razon"].split())
+            print(f"EXENCIÓN: {esperado} ({', '.join(reglas_exentas)}): {razon}")
+    fallas += revisar(repo, esperado, reglas_exentas, engram, error_engram)
+    for f in fallas:
+        print(f"FALLA: {f}")
+    if not fallas:
+        print("OK: el repo cumple el esqueleto heredable")
+    return 1 if fallas else 0
+
+
+def self_test():
+    """Exercise the CLI with isolated repos and an in-memory exemption registry."""
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from tempfile import TemporaryDirectory
+    import unittest
+    from unittest.mock import patch
+
+    class SkeletonTest(unittest.TestCase):
+        remoto = "inmoautos/demo"
+        centro = "inmoautos/segundo-cerebro-brain"
+        ok = "OK: el repo cumple el esqueleto heredable"
+        registro_invalido = "FALLA: registro de exenciones inválido"
+
+        def setUp(self):
+            tmp = TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            self.repo = Path(tmp.name)
+            self.git("init", "-q")
+            self.git("remote", "add", "origin", "https://github.com/upstream/demo.git")
+            (self.repo / "AGENTS.md").write_text("## Centro\nSegundo Cerebro\n", encoding="utf-8")
+            plantilla = self.repo / "odd/tasks/_plantilla.md"
+            plantilla.parent.mkdir(parents=True)
+            plantilla.write_text("## Specs\n## Tasks\n## Log\n", encoding="utf-8")
+            base = "." + "env"
+            (self.repo / ".gitignore").write_text(f"{base}\n{base}.*\n!{base}.example\n", encoding="utf-8")
+
+        def git(self, *args):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+        def engram(self, remoto):
+            (self.repo / "engram.json").write_text(
+                json.dumps({"remote": remoto, "project": remoto.split("/")[-1]}), encoding="utf-8"
+            )
+
+        def salida(self, rc, *lineas, args=()):
+            stdout, stderr = StringIO(), StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                codigo = main([str(self.repo), *args])
+            self.assertEqual((codigo, stdout.getvalue(), stderr.getvalue()),
+                             (rc, "\n".join(lineas) + "\n", ""))
+
+        def test_remote_explicito_prevalece(self):
+            self.engram(self.remoto)
+            self.salida(0, self.ok, args=("--remote", self.remoto))
+            self.salida(1, "FALLA: engram.json no coincide con el remoto 'upstream/demo'",
+                        args=("--remote", "upstream/demo"))
+
+        def test_remote_no_tiene_que_ser_origin(self):
+            self.engram(self.remoto)
+            self.salida(1, "FALLA: engram.json no coincide con el remoto 'upstream/demo'")
+            self.git("remote", "add", "fork", f"git@github.com:{self.remoto}.git")
+            self.salida(0, self.ok)
+
+        def test_origin_sigue_funcionando(self):
+            self.engram("upstream/demo")
+            self.salida(0, self.ok)
+
+        def test_secreto_rastreado_no_incluye_ejemplo_en_mayusculas(self):
+            self.engram("upstream/demo")
+            base = "." + "env"
+            ejemplo = base + ".EXAMPLE"
+            privado = "config/" + base + ".production"
+            (self.repo / ejemplo).touch()
+            self.git("add", "--force", "--", ejemplo)
+            self.salida(0, self.ok)
+            (self.repo / "config").mkdir()
+            (self.repo / privado).touch()
+            self.git("add", "--force", "--", privado)
+            self.salida(1, f"FALLA: archivo de secretos ya rastreado: {privado}")
+
+        def test_engram_ausente(self):
+            self.salida(1, "FALLA: engram.json no existe", args=("--remote", self.remoto))
+            razon = EXENCIONES[self.centro]["razon"]
+            self.salida(1, f"EXENCIÓN: {self.centro} (centro, engram): {razon}",
+                        "FALLA: engram.json no existe", args=("--remote", self.centro))
+
+        def test_exencion_canonica_no_omite_el_tope(self):
+            self.engram(self.centro)
+            agents = self.repo / "AGENTS.md"
+            agents.write_text("Centro canónico\n", encoding="utf-8")
+            razon = EXENCIONES[self.centro]["razon"]
+            aviso = f"EXENCIÓN: {self.centro} (centro, engram): {razon}"
+            self.salida(0, aviso, self.ok, args=("--remote", self.centro))
+            agents.write_text("x" * 12001, encoding="utf-8")
+            self.salida(1, aviso, "FALLA: AGENTS.md supera el tope: 1 filas, 12001 bytes",
+                        args=("--remote", self.centro))
+
+        def test_exencion_malformada_falla_aunque_repo_cumpla(self):
+            self.engram("upstream/demo")
+            with patch(f"{__name__}.EXENCIONES", {self.centro: []}):
+                self.salida(1, self.registro_invalido)
+
+        def test_razon_vacia_falla_sin_aplicar_exencion(self):
+            self.engram("upstream/demo")
+            (self.repo / "AGENTS.md").write_text("Sin puntero\n", encoding="utf-8")
+            entrada = {**EXENCIONES[self.centro], "razon": " \t"}
+            with patch(f"{__name__}.EXENCIONES", {"upstream/demo": entrada}):
+                self.salida(1, self.registro_invalido,
+                            "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro")
+
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(SkeletonTest)
+    return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
