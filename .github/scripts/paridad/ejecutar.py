@@ -6,7 +6,8 @@ ASCII forzados y separadores compactos (",", ":"). Cada archivo contiene texto
 UTF-8 literal o {texto, repetir, veces} para el relleno de los casos de tope.
 git.init:false deja un directorio sin inicializar; git.add fuerza el agregado
 para probar archivos ignorados pero ya rastreados. git.indice_corrupto:true
-crea un índice inválido en un repo inicializado sin git.add. En un caso con salida 0
+crea un índice inválido en un repo inicializado sin git.add. Cada ID debe ser un
+slug ASCII en minúsculas: [a-z0-9][a-z0-9-]*. En un caso con salida 0
 (p. ej. remoto-barra), reglas etiqueta la regresión; no debe haber FALLA:.
 
 Requiere Git y Python 3; para --lang js, también Node. La copia recibe solo la
@@ -60,12 +61,14 @@ def redactar_diagnostico(texto):
     try:
         usuario = getuser()
     except (ImportError, KeyError, OSError):
-        return texto
-    if not usuario:
-        return texto
-    cuenta = re.escape(usuario)
-    # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
-    return re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+        usuario = None
+    if usuario:
+        cuenta = re.escape(usuario)
+        # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
+        texto = re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+
+    # Siete dígitos o más; los espacios no incluyen saltos de línea.
+    return re.sub(r"(?:\+ *)?(?:\( *)?\d(?:[ .()-]*\d){6,}\)?", "<telefono>", texto)
 
 
 class ParserParidad(argparse.ArgumentParser):
@@ -92,6 +95,9 @@ def cargar_casos():
 
     casos = datos["casos"]
     ids = [caso["id"] for caso in casos]
+    if any(not isinstance(id_caso, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", id_caso)
+           for id_caso in ids):
+        raise ValueError("ID inválido en casos.json (se esperaba un slug ASCII en minúsculas)")
     if not ids or len(set(ids)) != len(ids):
         raise ValueError("casos.json sin casos o con IDs repetidos")
     for caso in casos:
@@ -201,7 +207,8 @@ def main():
             if cambios:
                 fallidos += 1
                 objetivo = ", ".join(caso["reglas"]) or "control conforme"
-                print(f"ROJO {caso['id']} [{objetivo}]: " + "; ".join(cambios))
+                id_visible = redactar_diagnostico(contexto)
+                print(f"ROJO {id_visible} [{objetivo}]: " + "; ".join(cambios))
                 if resultado.stderr:
                     print(redactar_diagnostico(resultado.stderr.rstrip()), file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:

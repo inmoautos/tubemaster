@@ -1,4 +1,4 @@
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: d366d7f798a4a33b910cb1ad6a7ed20feeba67d4d697d80db1a2d21c17b1c00e
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 2d2be0138eff48d82eaa6745d1cb88d19dd415cd3e96a1e7baac6a1c33a8238d
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -9,7 +9,7 @@ EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
 FALLA: indice-git means Git could not list the tracked files to check for secrets.
 Tracked secret names are exempt only when their final suffix is .example (case-insensitive).
-Diagnostics redact identifiers without changing the paths or identities being checked.
+Diagnostics redact identifiers, including phone-shaped tokens, without changing the data being checked.
 """
 import argparse
 from getpass import getuser
@@ -54,12 +54,14 @@ def redactar_diagnostico(texto):
     try:
         usuario = getuser()
     except (ImportError, KeyError, OSError):
-        return texto
-    if not usuario:
-        return texto
-    cuenta = re.escape(usuario)
-    # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
-    return re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+        usuario = None
+    if usuario:
+        cuenta = re.escape(usuario)
+        # Un nombre suelto en prosa no es un segmento: debe haber una barra a un lado.
+        texto = re.sub(rf"(?<=[/\\]){cuenta}{fin}|{inicio}{cuenta}(?=[/\\])", "<usuario>", texto)
+
+    # Siete dígitos o más; los espacios no incluyen saltos de línea.
+    return re.sub(r"(?:\+ *)?(?:\( *)?\d(?:[ .()-]*\d){6,}\)?", "<telefono>", texto)
 
 
 class ParserEsqueleto(argparse.ArgumentParser):
@@ -341,6 +343,15 @@ def self_test():
             self.git("add", "--force", "--", privado)
             self.salida(1, "FALLA: archivo de secretos ya rastreado: config/<correo>/nested/.env")
 
+        def test_secreto_rastreado_oculta_telefono(self):
+            self.engram("upstream/demo")
+            privado = "config/123456/1234567/.env"
+            ruta = self.repo / privado
+            ruta.parent.mkdir(parents=True)
+            ruta.touch()
+            self.git("add", "--force", "--", privado)
+            self.salida(1, "FALLA: archivo de secretos ya rastreado: config/123456/<telefono>/.env")
+
         def test_diagnostico_oculta_casa(self):
             casa = self.repo / "fixture-home"
             with patch.dict(os.environ, HOME=str(casa)):
@@ -358,10 +369,11 @@ def self_test():
                             "FALLA: archivo de secretos ya rastreado: config/<usuario>/fixture-login-suffix/.env",
                             args=("--remote", "fixture-login/demo"))
 
-        def test_error_de_argumentos_oculta_correo(self):
+        def test_error_de_argumentos_oculta_identificadores(self):
             uso = "usage: skeleton.py [-h] [--remote owner/name | --self-test] [repo]\n"
             for argumento, esperado in (("extra/control", "extra/control"),
-                                        ("extra/fixture.reader@example.invalid", "extra/<correo>")):
+                                        ("extra/fixture.reader@example.invalid", "extra/<correo>"),
+                                        ("extra/+1 (202) 555-0100", "extra/<telefono>")):
                 with self.subTest(esperado=esperado):
                     stdout, stderr = StringIO(), StringIO()
                     with patch.object(sys, "argv", ["skeleton.py"]), patch.dict(os.environ, COLUMNS="80"):
@@ -380,6 +392,24 @@ def self_test():
             self.assertIn('File "~/skeleton.py"', resultado.stderr)
             self.assertIn("UnicodeDecodeError:", resultado.stderr)
             self.assertNotIn(str(self.repo), resultado.stderr)
+
+        def test_traceback_oculta_telefono(self):
+            telefono = "202.555.0100"
+            ejecutor = (
+                "import runpy, sys\n"
+                "from pathlib import Path\n"
+                "from unittest.mock import patch\n"
+                "sys.argv = sys.argv[1:]\n"
+                f"with patch.object(Path, 'read_bytes', side_effect=OSError('fixture: {telefono}')):\n"
+                "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+            )
+            resultado = subprocess.run([sys.executable, "-B", "-c", ejecutor,
+                                        str(Path(__file__).resolve()), str(self.repo)],
+                                       capture_output=True, text=True)
+            self.assertEqual((resultado.returncode, resultado.stdout), (1, ""))
+            self.assertTrue(resultado.stderr.startswith("Traceback (most recent call last):\n"))
+            self.assertEqual(resultado.stderr.splitlines()[-1], "OSError: fixture: <telefono>")
+            self.assertNotIn(telefono, resultado.stderr)
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")

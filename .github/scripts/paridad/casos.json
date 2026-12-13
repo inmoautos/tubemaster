@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "canon": "d366d7f798a4a33b910cb1ad6a7ed20feeba67d4d697d80db1a2d21c17b1c00e",
+  "canon": "2d2be0138eff48d82eaa6745d1cb88d19dd415cd3e96a1e7baac6a1c33a8238d",
   "casos": [
     {
       "id": "repo-conforme",
@@ -258,5 +258,5 @@
       ]
     }
   ],
-  "sha256": "1907813125340ef7b85193d40ad31ff4b24b43753476f9b0445169cc2511d0f2"
+  "sha256": "48380dbd1d8bfc33cc1a237eb5ccabfdd3dee1036f76de7c9e88293d3133bbf5"
 }
