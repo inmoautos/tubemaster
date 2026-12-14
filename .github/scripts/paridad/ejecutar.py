@@ -7,13 +7,15 @@ UTF-8 literal o {texto, repetir, veces} para el relleno de los casos de tope.
 git.init:false deja un directorio sin inicializar; git.add fuerza el agregado
 para probar archivos ignorados pero ya rastreados. git.indice_corrupto:true
 crea un índice inválido en un repo inicializado sin git.add. Cada ID debe ser un
-slug ASCII en minúsculas: [a-z0-9][a-z0-9-]*. En un caso con salida 0
-(p. ej. remoto-barra), reglas etiqueta la regresión; no debe haber FALLA:.
+slug ASCII en minúsculas: [a-z0-9][a-z0-9-]* con al menos una letra a-z.
+En un caso con salida 0 (p. ej. remoto-barra), reglas etiqueta la regresión;
+no debe haber FALLA:.
 
 Requiere Git y Python 3; para --lang js, también Node. La copia recibe solo la
 ruta del repo. Salidas del runner: 0 paridad, 1 divergencia, 2 error de ejecución.
-ROJO solo informa el ID del caso, códigos, reglas y conteos. No imprime rutas
-ni salida del verificador, aun si se solicita detalle al verificador.
+ROJO solo informa el ID del caso, códigos, reglas y conteos. Los IDs inválidos
+se identifican solo por los primeros 12 hex de su SHA-256. El runner no imprime
+rutas ni salida del verificador.
 """
 
 import argparse
@@ -53,6 +55,20 @@ class ParserParidad(argparse.ArgumentParser):
         super().error("no existe el verificador")
 
 
+class IDInvalido(ValueError):
+    def __init__(self, valor):
+        texto = valor if isinstance(valor, str) else json.dumps(
+            valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.huella = sha256(texto.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+
+
+def validar_id(valor):
+    if (not isinstance(valor, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", valor)
+            or not re.search(r"[a-z]", valor)):
+        raise IDInvalido(valor)
+    return valor
+
+
 def cargar_casos():
     datos = json.loads((AQUI / "casos.json").read_bytes())
     if datos["version"] != 1:
@@ -64,17 +80,14 @@ def cargar_casos():
     # Freshness of the canon is only checkable where the canon file sits next to the runner.
     # A vendored copy carries the recorded hash and must still run offline (judge/worker finding).
     canon_file = AQUI.parent / "verificar.py"
-    if canon_file.is_file():
-        if sha256(canon_file.read_bytes()).hexdigest() != datos["canon"]:
-            raise ValueError("SHA-256 de verificar.py no coincide con casos.json")
-    else:
-        print("AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json")
+    hay_canon = canon_file.is_file()
+    if hay_canon and sha256(canon_file.read_bytes()).hexdigest() != datos["canon"]:
+        raise ValueError("SHA-256 de verificar.py no coincide con casos.json")
 
     casos = datos["casos"]
-    ids = [caso["id"] for caso in casos]
-    if any(not isinstance(id_caso, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", id_caso)
-           for id_caso in ids):
-        raise ValueError("ID inválido en casos.json (se esperaba un slug ASCII en minúsculas)")
+    ids = [validar_id(caso["id"]) for caso in casos]
+    if not hay_canon:
+        print("AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json")
     if not ids or len(set(ids)) != len(ids):
         raise ValueError("casos.json sin casos o con IDs repetidos")
     for caso in casos:
@@ -172,7 +185,9 @@ def diferencias(caso, resultado):
 
 def main():
     parser = ParserParidad(prog="ejecutar.py", description="Compara un verificador con los casos del canon.",
-                           epilog="Los informes no muestran rutas ni salida del verificador, en ningún modo.")
+                           epilog="Los informes no muestran rutas ni salida del verificador. "
+                                  "Los IDs requieren al menos una letra ASCII minúscula; "
+                                  "si son inválidos, solo se muestra su huella.")
     parser.add_argument("script", type=Path, help="ruta al verificador que se probará")
     parser.add_argument("--lang", choices=("py", "js"), required=True,
                         help="intérprete de la copia: Python o Node")
@@ -188,13 +203,17 @@ def main():
         casos = cargar_casos()
         fallidos = 0
         for caso in casos:
-            id_caso = caso["id"]
+            # Tanto ROJO como ERROR usan solo este ID validado.
+            id_caso = validar_id(caso["id"])
             resultado = correr_caso(caso, comando)
             cambios = diferencias(caso, resultado)
             if cambios:
                 fallidos += 1
                 objetivo = ", ".join(caso["reglas"]) or "control conforme"
                 print(f"ROJO {id_caso} [{objetivo}]: " + "; ".join(cambios))
+    except IDInvalido as exc:
+        print(f"ERROR ID inválido: sha256={exc.huella}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         if id_caso is None:
             print("ERROR fixture: no se pudo leer o validar", file=sys.stderr)
