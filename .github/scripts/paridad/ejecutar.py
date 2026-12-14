@@ -203,14 +203,17 @@ def main():
         casos = cargar_casos()
         fallidos = 0
         for caso in casos:
-            # Tanto ROJO como ERROR usan solo este ID validado.
+            # El ID se valida pero NUNCA se imprime: un slug válido todavía puede
+            # contener un nombre de cuenta o un teléfono con prefijo de texto.
+            # ROJO y ERROR identifican el caso sólo por su huella de 12 hex.
             id_caso = validar_id(caso["id"])
+            huella_caso = sha256(id_caso.encode("utf-8")).hexdigest()[:12]
             resultado = correr_caso(caso, comando)
             cambios = diferencias(caso, resultado)
             if cambios:
                 fallidos += 1
                 objetivo = ", ".join(caso["reglas"]) or "control conforme"
-                print(f"ROJO {id_caso} [{objetivo}]: " + "; ".join(cambios))
+                print(f"ROJO sha256={huella_caso} [{objetivo}]: " + "; ".join(cambios))
     except IDInvalido as exc:
         print(f"ERROR ID inválido: sha256={exc.huella}", file=sys.stderr)
         return 2
@@ -218,7 +221,7 @@ def main():
         if id_caso is None:
             print("ERROR fixture: no se pudo leer o validar", file=sys.stderr)
         else:
-            print(f"ERROR {id_caso}: no se pudo ejecutar el caso", file=sys.stderr)
+            print(f"ERROR sha256={huella_caso}: no se pudo ejecutar el caso", file=sys.stderr)
         return 2
 
     print(f"Paridad: {len(casos) - fallidos}/{len(casos)} casos")
