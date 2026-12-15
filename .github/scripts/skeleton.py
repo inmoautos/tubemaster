@@ -1,3 +1,4 @@
+# Parity fixture v1 SHA-256: 4eaa78c67fe9bc55619369e1c9e6fdae806a5f133988bf563eb24bbf50a7278d
 # Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 87d04429b2f6841a0f49e9eed20525dd47dd91eb29093ab773ce5ae12a6589df
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
@@ -98,6 +99,16 @@ def remotos(repo):
     return encontrados
 
 
+def origin_github(repo):
+    """owner/repo slugs of the GitHub https/ssh URLs of the remote named exactly 'origin'."""
+    urls = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--all", "origin"],
+                          capture_output=True, text=True)
+    if urls.returncode != 0:
+        return set()
+    ids = (parsear_url(u) for u in urls.stdout.splitlines())
+    return {slug for esq, host, slug in ids if slug and esq in ("https", "ssh") and host == "github.com"}
+
+
 def parsear_url(url):
     """(scheme, host, owner/repo) of one remote URL; ("", "", "") when it is not a network URL."""
     if re.search(r"[\s\x00-\x1f\x7f\\\ufffd]", url):
@@ -133,7 +144,7 @@ def encabezado_centro(texto):
     cerca = ""
     en_comentario = False
     for linea in texto.splitlines():
-        resto, tocada = linea, en_comentario
+        resto, tocada, desde_comentario = linea, en_comentario, en_comentario
         if not cerca or en_comentario:
             partes, i = [], 0
             while i < len(linea):
@@ -152,8 +163,8 @@ def encabezado_centro(texto):
                         partes.append(linea[i:ini])
                         en_comentario, tocada, i = True, True, ini + 4
             resto = "".join(partes)
-        if tocada:
-            continue  # A line touched by a comment never counts as a fence or a heading.
+        if desde_comentario or (tocada and linea.lstrip().startswith("<!--")):
+            continue  # A line that starts inside or with a comment never counts as a fence or a heading.
         marca = re.match(r"^\s*(`{3,}|~{3,})(.*)$", resto)
         if marca:
             if not cerca:
@@ -319,7 +330,7 @@ def main(argv):
     github_exacto = set()
     candidatos_ident = remotos(repo)
     candidatos = {slug for _, _, slug in candidatos_ident}
-    github_exacto = {slug for esq, host, slug in candidatos_ident if esq in ("https", "ssh") and host == "github.com"}
+    github_exacto = origin_github(repo)
     if esperado is None:
         declarado = engram.get("remote")
         if isinstance(declarado, str) and declarado in candidatos:
