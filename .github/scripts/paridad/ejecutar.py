@@ -4,8 +4,10 @@ En casos.json v1, canon es SHA-256 de los bytes de verificar.py. sha256 es
 SHA-256 del JSON sin el campo sha256, con claves ordenadas, UTF-8 sin escapes
 ASCII forzados y separadores compactos (",", ":"). Cada archivo contiene texto
 UTF-8 literal o {texto, repetir, veces} para el relleno de los casos de tope.
-git.init:false deja un directorio sin inicializar; git.add fuerza el agregado
-para probar archivos ignorados pero ya rastreados. git.indice_corrupto:true
+git.init:false deja un directorio sin inicializar; git.add rastrea cada archivo
+como git add normal: queda en el disco y en el índice. La clave opcional git.solo_indice
+(subconjunto de git.add) lo deja únicamente en el índice (blob + update-index; el archivo
+nunca se escribe en disco), p. ej. un archivo de secretos. git.indice_corrupto:true
 crea un índice inválido en un repo inicializado sin git.add. Cada ID debe ser un
 slug ASCII en minúsculas: [a-z0-9][a-z0-9-]* con al menos una letra a-z.
 En un caso con salida 0 (p. ej. remoto-barra), reglas etiqueta la regresión;
@@ -114,20 +116,28 @@ def correr_caso(caso, comando):
         repo.mkdir()
         env = entorno_git(raiz)
 
-        def git(*args):
-            subprocess.run(["git", *args], cwd=repo, env=env, check=True,
-                           capture_output=True, encoding="utf-8", timeout=30)
+        def git(*args, entrada=None):
+            return subprocess.run(["git", *args], cwd=repo, env=env, check=True, input=entrada,
+                                  capture_output=True, encoding="utf-8", timeout=30)
 
+        estado = caso["git"]
+        # Solo los de git.solo_indice viven únicamente en el índice; el resto de git.add va a disco.
+        solo_indice = set(estado.get("solo_indice", []))
+        if not solo_indice <= set(estado["add"]):
+            raise ValueError("git.solo_indice debe ser subconjunto de git.add")
+        contenidos = {}
         for nombre, valor in caso["archivos"].items():
             ruta = Path(nombre)
             if not ruta.parts or ruta.anchor or ".." in ruta.parts or ".git" in ruta.parts:
                 raise ValueError("ruta de fixture inválida")
+            texto = valor if isinstance(valor, str) else valor["texto"] + valor["repetir"] * valor["veces"]
+            contenidos[nombre] = texto
+            if nombre in solo_indice:
+                continue
             destino = repo / ruta
             destino.parent.mkdir(parents=True, exist_ok=True)
-            texto = valor if isinstance(valor, str) else valor["texto"] + valor["repetir"] * valor["veces"]
             destino.write_bytes(texto.encode("utf-8"))
 
-        estado = caso["git"]
         if estado.get("init", True):
             git("init", "--quiet", "--template=")
             for nombre, url in estado["remotes"].items():
@@ -136,7 +146,9 @@ def correr_caso(caso, comando):
             if añadidos:
                 if not set(añadidos).issubset(caso["archivos"]):
                     raise ValueError("git.add solo admite archivos del fixture")
-                git("--literal-pathspecs", "add", "--force", "--", *añadidos)
+                for nombre in añadidos:
+                    blob = git("hash-object", "-w", "--stdin", entrada=contenidos[nombre]).stdout.strip()
+                    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{nombre}")
             if estado.get("indice_corrupto"):
                 with (repo / ".git/index").open("xb") as indice:
                     indice.write(b"not a valid Git index\n")

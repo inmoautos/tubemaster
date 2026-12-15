@@ -1,4 +1,5 @@
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: b3b349c8022f414e5a26c95e966ba45a9a885d017d5a1da4981cf1e30fdb56eb
+# Parity fixture v1 SHA-256: df614f37d8da67ef3bc144345d6f9416535d42e1cdc47ade43fe253c894f0d18
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: e893fe5ffd819acb8baed999fc9a70f50354f9dfb6a5424c87f7f632fdb5f266
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -74,16 +75,46 @@ def remotos(repo):
     return encontrados
 
 
-def encabezado_centro(texto):
-    """True when a real '## Centro' heading exists outside fenced code blocks."""
-    cerca = False
-    for linea in texto.splitlines():
-        if re.match(r"^\s*(?:```|~~~)", linea):
-            cerca = not cerca
-            continue
-        if not cerca and re.match(r"^## Centro(\s|$|[—:-])", linea):
-            return True
-    return False
+# Only ASCII space and tab count as blank, so every port (Python strip, JS trim) agrees byte for byte.
+BLANCOS = " \t"
+CENTRO_EXACTO = re.compile(r"## Centro(?: +— [^<\t]*)?")  # matched against the line without trailing spaces (never tabs: rstrip(" ")); linear, no nested quantifiers
+MARCA_DE_LISTA = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
+CERCA = re.compile(r"(`{3,}|~{3,})(.*)$")
+
+
+def estado_centro(texto):
+    """Strict format check of the '## Centro' heading: "ok", "ausente" or "comentario".
+
+    This is a FORMAT CONTRACT, not a Markdown renderer: it never emulates CommonMark and fails
+    closed (anything doubtful is rejected). AGENTS.md passes only when:
+    (a) some line is exactly '## Centro', optionally followed by ' — <description>' (spaces, an
+        em dash, spaces, text without '<' or tab) and trailing spaces (only spaces are stripped, never tabs), starting at column 0 (no
+        indentation, no tab, no other trailing text such as '## Centro x' or '## Centro<!-- -->x');
+    (b) that line is not inside a fenced block. A fence line is one whose stripped form, after an
+        optional list marker ('-', '*', '+', '1.', '1)'), starts with ``` or ~~~ at any
+        indentation. A fence closes only on a line of just the same character, at least as long
+        as the opener (an info string such as '```js' never closes); an unclosed fence runs to
+        the end of the file;
+    (c) no '<!--' appears anywhere before that line (code, escapes and fences included).
+    The first line meeting (a) and (b) decides: (c) then gives "ok" or "comentario"; with no such
+    line the result is "ausente".
+    """
+    cerca = ""
+    previo = []
+    # Lines end only at "\n" (a trailing "\r" is dropped): str.splitlines() also splits on
+    # \v, \f, \x1c-\x1e, \x85, U+2028/9, which Markdown and the JS ports do not treat as line ends.
+    for linea in (fila.removesuffix("\r") for fila in texto.split("\n")):
+        if cerca:
+            # A closing fence is the bare fence line; a list marker never closes an open fence.
+            marca = CERCA.match(linea.strip(BLANCOS))
+            if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip(BLANCOS):
+                cerca = ""
+        elif marca := CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(BLANCOS), count=1)):
+            cerca = marca[1]
+        elif CENTRO_EXACTO.fullmatch(linea.rstrip(" ")):
+            return "comentario" if any("<!--" in anterior for anterior in previo) else "ok"
+        previo.append(linea)
+    return "ausente"
 
 
 def cargar_exenciones():
@@ -122,12 +153,19 @@ def revisar(repo, esperado, reglas_exentas, engram, error_engram):
         fallas.append(falla("AGENTS.md no existe"))
     else:
         datos = agents.read_bytes()
-        filas = len(datos.decode("utf-8").splitlines())
-        if filas > TOPE_FILAS or len(datos) > TOPE_BYTES:
-            fallas.append(falla("AGENTS.md supera el tope"))
-        texto = datos.decode("utf-8")
-        if "centro" not in reglas_exentas and (not encabezado_centro(texto) or "Segundo Cerebro" not in texto):
-            fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
+        try:
+            texto = datos.decode("utf-8")
+        except UnicodeDecodeError:
+            fallas.append(falla("AGENTS.md no se pudo decodificar como UTF-8"))
+        else:
+            if len(texto.splitlines()) > TOPE_FILAS or len(datos) > TOPE_BYTES:
+                fallas.append(falla("AGENTS.md supera el tope"))
+            if "centro" not in reglas_exentas:
+                centro = estado_centro(texto)
+                if centro == "comentario":
+                    fallas.append(falla("AGENTS.md sin la sección '## Centro' válida: usa `## Centro` sin comentarios HTML antes"))
+                elif centro != "ok" or "Segundo Cerebro" not in texto:
+                    fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
     if error_engram:
         fallas.append(error_engram)
     elif "engram" not in reglas_exentas:
@@ -313,6 +351,73 @@ def self_test():
             self.git("remote", "add", "fork", f"git@github.com:{self.remoto}.git")
             self.salida(0, self.ok)
 
+        # Regla de formato ESTRICTA (no es un renderizador de CommonMark): (nombre, texto, resultado).
+        # «ok»: pasa; «ausente»: ninguna línea válida; «comentario»: línea válida pero hay «<!--» antes.
+        CASOS_ESTRICTOS = (
+            ("exacto", "## Centro\n", "ok"),
+            ("espacios-finales", "## Centro   \n", "ok"),
+            ("tras-otras-secciones", "# Demo\n\n## Centro\n", "ok"),
+            ("tras-cerca-cerrada", "```\nx\n```\n## Centro\n", "ok"),
+            ("tras-cerca-tilde-cerrada", "~~~~\nx\n~~~~~\n## Centro\n", "ok"),
+            ("comentario-despues", "## Centro\nSegundo Cerebro\n<!-- nota -->\n", "ok"),
+            ("primero-en-cerca-luego-real", "```md\n## Centro\n```\n## Centro\n", "ok"),
+            # Casos de los jueces (T16/S4, ronda 4 sobre tubemaster #4).
+            ("cerca-dentro-de-lista", "- ```md\n  ## Centro\n  ````\n", "ausente"),
+            ("comentario-pegado-al-texto", "## Centro<!-- nota -->américa\n", "ausente"),
+            ("cerca-de-lista-con-centro-en-columna-0", "- ```md\n## Centro\n  ```\n", "ausente"),
+            ("cerca-numerada-de-lista", "1. ~~~\n## Centro\n", "ausente"),
+            ("texto-final", "## Centro x\n", "ausente"),
+            ("guion-final", "## Centro — fuente\n", "ok"),
+            ("guion-con-comentario", "## Centro — fuente <!-- x -->\n", "ausente"),
+            ("guion-pegado", "## Centro—fuente\n", "ausente"),
+            ("lista-dentro-de-cerca-no-cierra", "```\n- ```\n## Centro\n```\n", "ausente"),
+            ("cierre-con-bom-no-cierra", "```\n```\ufeff\n## Centro\n", "ausente"),
+            ("cierre-con-control-no-cierra", "```\n```\x1f\n## Centro\n", "ausente"),
+            ("cierre-con-tab-vertical-no-cierra", "```\n```\vx\n## Centro\n", "ausente"),
+            ("guion-espacios-largos", "## Centro — " + " " * 5000 + "x\n", "ok"),
+            ("dentro-de-cerca", "```md\n## Centro\n```\n", "ausente"),
+            ("dentro-de-cerca-tilde", "~~~\n## Centro\n~~~\n", "ausente"),
+            ("cerca-sin-cerrar", "```\n## Centro\n", "ausente"),
+            ("cierre-mas-corto-no-cierra", "````\n```\n## Centro\n````\n", "ausente"),
+            ("cierre-de-otro-caracter-no-cierra", "```\n~~~\n## Centro\n```\n", "ausente"),
+            ("cierre-con-info-no-cierra", "```\n```js\n## Centro\n", "ausente"),
+            ("indentado-un-espacio", " ## Centro\n", "ausente"),
+            ("indentado-cuatro-espacios", "    ## Centro\n", "ausente"),
+            ("tercer-nivel", "### Centro\n", "ausente"),
+            ("sin-espacio", "##Centro\n", "ausente"),
+            ("tabulador-final", "## Centro\t\n", "ausente"),
+            ("guion-con-tabulador-final", "## Centro — fuente\t\n", "ausente"),
+            ("guion-vacio-con-tabulador", "## Centro — \t\n", "ausente"),
+            ("minuscula", "## centro\n", "ausente"),
+            ("sin-encabezado", "Segundo Cerebro\n", "ausente"),
+            ("comentario-antes", "<!-- nota -->\n## Centro\n", "comentario"),
+            ("comentario-sin-cerrar-antes", "<!-- nota\n## Centro\n", "comentario"),
+            ("comentario-multilinea-antes", "<!-- a\n\nb\n## Centro\n-->\n", "comentario"),
+            ("comentario-en-linea-antes", "x <!-- a --> y\n## Centro\n", "comentario"),
+            ("comentario-en-codigo-antes", "`<!--`\n## Centro\n", "comentario"),
+            ("comentario-escapado-antes", "\\<!--\n## Centro\n", "comentario"),
+            ("comentario-dentro-de-cerca-antes", "```\n<!--\n```\n## Centro\n", "comentario"),
+        )
+
+        def test_regla_estricta_del_encabezado_centro(self):
+            self.engram("upstream/demo")
+            sin_centro = "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1"
+            sin_comentario = ("FALLA: AGENTS.md sin la sección '## Centro' válida: "
+                              "usa `## Centro` sin comentarios HTML antes; cantidad=1")
+            esperado = {"ok": (0, self.ok), "ausente": (1, sin_centro), "comentario": (1, sin_comentario)}
+            agents = self.repo / "AGENTS.md"
+            for nombre, texto, veredicto in self.CASOS_ESTRICTOS:
+                with self.subTest(nombre):
+                    completo = texto + "Segundo Cerebro\n"
+                    agents.write_text(completo, encoding="utf-8")
+                    self.salida(*esperado[veredicto])
+                    self.assertEqual(agents.read_text(encoding="utf-8"), completo)
+
+        def test_la_regla_estricta_sigue_exigiendo_segundo_cerebro(self):
+            self.engram("upstream/demo")
+            (self.repo / "AGENTS.md").write_text("## Centro\n", encoding="utf-8")
+            self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
+
         def test_origin_sigue_funcionando(self):
             self.engram("upstream/demo")
             self.salida(0, self.ok)
@@ -469,14 +574,14 @@ def self_test():
                         self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr, marca.exists()),
                                          (2, "", f"ERROR ID inválido: sha256={huella}\n", False))
 
-        def test_paridad_acepta_los_13_ids(self):
+        def test_paridad_acepta_los_25_ids(self):
             verificador = Path(__file__).resolve()
             runner = verificador.with_name("paridad") / "ejecutar.py"
             resultado = subprocess.run([sys.executable, "-B", str(runner), str(verificador), "--lang", "py"],
                                        capture_output=True, text=True)
             self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr),
                              (0, "AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json\n"
-                                 "Paridad: 13/13 casos\n", ""))
+                                 "Paridad: 25/25 casos\n", ""))
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")
