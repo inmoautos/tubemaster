@@ -1,5 +1,5 @@
-# Parity fixture v1 SHA-256: eecb9e71120b040b1325bf6bc03132ddff8b11cd3ee9b4898abcd18782299fa6
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 7d7239075c5d4d6011bca6f45d1084a95417a0e02c333070be5a69bfce7fde32
+# Parity fixture v1 SHA-256: aa0cadc385d0a4f64481f017193defd795ce42d5162ce597680d67eed325b3ac
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 9802a9c52c0479e0ad6a71ec78b9b1e8aa0c541fd991a13a866d5d003ab4e55a
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -178,63 +178,108 @@ def _apertura_de_comentario(linea, desde):
 PUNTUACION_ASCII = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 
+def _fin_de_comentario(linea, ini):
+    """Index just past the '-->' that closes the comment opened at `ini`, or -1 (CommonMark 0.31: '<!-->' and '<!--->' are complete)."""
+    fin = linea.find("-->", ini + 2)
+    return fin + 3 if fin >= 0 else -1
+
+
+def _comentario_sin_cerrar(linea, desde):
+    """True when, scanning `linea` from `desde`, an inline comment opens and is not closed on this line."""
+    while True:
+        ini = _apertura_de_comentario(linea, desde)
+        if ini < 0:
+            return False
+        desde = _fin_de_comentario(linea, ini)
+        if desde < 0:
+            return True
+
+
+def _sin_comentarios_completos(texto):
+    """Heading text without its complete inline comments; an unterminated '<!--' stays literal text."""
+    desde = 0
+    while True:
+        ini = _apertura_de_comentario(texto, desde)
+        fin = _fin_de_comentario(texto, ini) if ini >= 0 else -1
+        if fin < 0:
+            return texto.strip()
+        texto, desde = texto[:ini] + " " + texto[fin:], ini
+
+
+def _interrumpe_parrafo(linea):
+    """True when `linea` ends the open paragraph (CommonMark 0.31): blank (§4.9), ATX heading (§4.2),
+    fence opening (§4.5) or HTML block type 2 (§4.6). An indented line only continues it (§4.4)."""
+    if not linea.strip():
+        return True
+    if re.match(r"^ {0,3}#{1,6}(?:[ \t]|$)", linea) or re.match(r"^ {0,3}<!--", linea):
+        return True
+    marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
+    return bool(marca) and not (marca[1][0] == "`" and "`" in marca[2])
+
+
 def encabezado_centro(texto):
     """True when a real '## Centro' heading exists outside code blocks and HTML comments.
 
-    Rules (CommonMark 0.31):
-    - §4.2 ATX heading: ^ {0,3}#{1,6}([ \\t]|$); level 2 whose text starts with 'Centro'.
-    - §4.4 indented code: 4+ columns of indent, when it does not continue a paragraph; it
-      holds no headings and opens no comments.
-    - §4.5 fences: 0-3 spaces of indent, >=3 of '`' or '~'; a backtick fence's info string has
-      no backtick; it closes with the same character, >= the opening length, and no info string.
-    - §4.6/§6.6 HTML comment: '<!--' opens it unless escaped (§2.4) or inside an inline code
-      span (§6.1); it ends at '-->'. Inside a fence nothing opens a comment.
-    A line touched by a comment never counts as a fence or a heading.
+    Order of recognition per line (CommonMark 0.31):
+    1. Inside a fence: only a closing fence matters (§4.5); nothing else is recognized.
+    2. Inside a comment: look for '-->'. Nothing in that line is a fence or a heading.
+    3. §4.4 indented code: 4+ columns of indent when not continuing a paragraph.
+    4. §4.5 fence opening: 0-3 spaces, >=3 of '`' or '~'. The info string is literal text, so
+       '<!--' inside it is not a comment; a backtick fence's info string has no backtick.
+    5. §4.2 ATX heading: level 2 whose text starts with 'Centro'. Complete trailing comments
+       are removed before matching; an unterminated '<!--' is literal heading text.
+    6. §4.6 type 2 HTML block: a line that starts (0-3 spaces) with '<!--'. It ends at the first
+       line holding '-->' and the whole line belongs to the block; it can interrupt a paragraph
+       and the next line is not a paragraph continuation.
+    7. §6.6 inline comment inside a paragraph line: '<!--' opens it unless escaped (§2.4) or
+       inside an inline code span (§6.1); it ends at '-->', possibly lines later, and the paragraph
+       continues after it. It only spans lines of the same paragraph: a blank line, an ATX
+       heading, a fence or an HTML block start ends the paragraph and the comment with it (§6.6).
     """
     cerca = ""
-    en_comentario = False
+    comentario = ""  # "" | "bloque" | "linea"
     parrafo = False
     for linea in texto.splitlines():
-        sangria = len(linea.expandtabs(4)) - len(linea.expandtabs(4).lstrip(" "))
-        if not cerca and not en_comentario and sangria >= 4 and not parrafo:
-            continue  # Indented code block (§4.4).
-        resto, tocada = linea, en_comentario
-        if not cerca or en_comentario:
-            partes, i = [], 0
-            while i < len(linea):
-                if en_comentario:
-                    fin = linea.find("-->", i)
-                    if fin < 0:
-                        i = len(linea)
-                    else:
-                        en_comentario, i = False, fin + 3
-                else:
-                    ini = _apertura_de_comentario(linea, i)
-                    if ini < 0:
-                        partes.append(linea[i:])
-                        i = len(linea)
-                    else:
-                        partes.append(linea[i:ini])
-                        en_comentario, tocada, i = True, True, ini + 4
-            resto = "".join(partes)
-        if tocada:
-            parrafo = True
+        if cerca:
+            marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
+            if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
+                cerca, parrafo = "", False
             continue
-        marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", resto)
-        if marca and marca[1][0] == "`" and "`" in marca[2] and not cerca:
+        if comentario == "linea" and _interrumpe_parrafo(linea):
+            comentario, parrafo = "", False  # §6.6: el comentario en línea muere con su párrafo.
+        if comentario:
+            fin = linea.find("-->")
+            if fin < 0:
+                continue
+            if comentario == "bloque":
+                comentario, parrafo = "", False
+            else:
+                comentario = "linea" if _comentario_sin_cerrar(linea, fin + 3) else ""
+            continue
+        sangria = len(linea.expandtabs(4)) - len(linea.expandtabs(4).lstrip(" "))
+        if sangria >= 4 and not parrafo:
+            continue  # Indented code block (§4.4).
+        marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
+        if marca and marca[1][0] == "`" and "`" in marca[2]:
             marca = None  # A backtick fence cannot carry a backtick in its info string.
-        parrafo = bool(resto.strip()) and not marca
         if marca:
-            if not cerca:
-                cerca = marca[1]
-            elif marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
-                cerca = ""
-        elif not cerca:
-            atx = re.match(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", resto)
-            if atx:
-                parrafo = False
-                if len(atx[1]) == 2 and re.match(r"Centro(\s|$|[—:-])", atx[2] or ""):
-                    return True
+            cerca, parrafo = marca[1], False
+            continue
+        atx = re.match(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", linea)
+        if atx:
+            parrafo = False
+            if len(atx[1]) == 2 and re.match(r"Centro(\s|$|[—:-])", _sin_comentarios_completos(atx[2] or "")):
+                return True
+            continue
+        bloque = re.match(r"^ {0,3}<!--", linea)
+        if bloque:
+            parrafo = False
+            if _fin_de_comentario(linea, bloque.end() - 4) < 0:
+                comentario = "bloque"
+            continue
+        parrafo = bool(linea.strip())
+        if parrafo and _comentario_sin_cerrar(linea, 0):
+            comentario = "linea"
     return False
 
 
@@ -509,16 +554,18 @@ def self_test():
             (self.repo / "AGENTS.md").write_text("<!-- real\n## Centro\n-->\nSegundo Cerebro\n", encoding="utf-8")
             self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
 
-        # Tabla CommonMark 0.31 (texto, ¿el «## Centro» cuenta?): §2.4 escapes, §4.4 código
-        # indentado, §4.5 cercas, §6.1 código en línea, §4.6/§6.6 comentarios HTML.
+        # Tabla CommonMark (texto, ¿el «## Centro» cuenta?). §2.4 escapes, §4.4 código indentado,
+        # §4.5 cercas, §6.1 código en línea, §4.6/§6.6 comentarios HTML.
+        # Un comentario en línea (§6.6) nunca oculta un encabezado ATX (§4.2 lo interrumpe); solo un
+        # bloque HTML tipo 2 (§4.6, línea que empieza con «<!--») oculta lo que sigue hasta «-->».
         CASOS_COMMONMARK = (
             ("escapado", "\\<!--\n## Centro\n", True),
-            ("barra-escapada-y-apertura", "\\\\<!--\n## Centro\n-->\n", False),
+            ("barra-escapada-y-apertura", "\\\\<!--\n## Centro\n-->\n", True),
             ("codigo-en-linea", "`<!--`\n## Centro\n", True),
-            ("backtick-sin-par", "`<!--\n## Centro\n-->\n", False),
-            ("backtick-escapado", "\\`<!--\n## Centro\n-->\n", False),
+            ("backtick-sin-par", "`<!--\n## Centro\n-->\n", True),
+            ("backtick-escapado", "\\`<!--\n## Centro\n-->\n", True),
             ("codigo-indentado-no-abre", "    <!--\n## Centro\n", True),
-            ("indentado-tras-parrafo-abre", "texto\n    <!--\n## Centro\n-->\n", False),
+            ("indentado-tras-parrafo-abre", "texto\n    <!--\n## Centro\n-->\n", True),
             ("encabezado-indentado-es-codigo", "    ## Centro\n", False),
             ("encabezado-con-tres-espacios", "   ## Centro\n", True),
             ("cierre-con-info-no-cierra", "```\n## Centro\n```js\n## Centro\n", False),
@@ -527,6 +574,36 @@ def self_test():
             ("comentario-multilinea", "<!-- a\n\nb\n## Centro\n-->\n", False),
             ("encabezado-tras-cierre", "<!-- a\nb -->\n## Centro\n", True),
             ("sin-espacio-no-es-encabezado", "##Centro\n", False),
+            # Defectos del juez B (T16/S4).
+            ("encabezado-con-comentario-final", "## Centro <!-- nota -->\n", True),
+            ("cerca-con-comentario-en-info", "```markdown <!-- nota -->\n## Centro\n```\n", False),
+            ("indentado-tras-cierre-de-bloque-es-codigo", "<!-- a\n-->\n    <!--\n## Centro\n", True),
+            # Combinaciones adversariales (referencia CommonMark 0.31).
+            ("cerca-tilde-con-apertura-en-info", "~~~ <!-- x\n## Centro\n~~~\n", False),
+            ("backtick-en-info-con-apertura-en-codigo", "``` `<!--`\n## Centro\n", True),
+            ("comentario-pegado-al-texto-del-encabezado", "## Centro<!-- nota -->\n", True),
+            ("comentario-sin-cerrar-en-encabezado-es-texto", "## Centro <!-- nota\n", True),
+            ("bloque-html-termina-en-su-linea", "<!-- a --> <!-- b\n## Centro\n-->\n", True),
+            ("codigo-en-linea-con-backticks-anidados", "`` ` `` <!--\n## Centro\n-->\n", True),
+            ("backtick-escapado-y-sin-par", "\\`a`<!--\n## Centro\n-->\n", True),
+            ("encabezado-indentado-tras-bloque-html", "<!-- a -->\n    ## Centro\n", False),
+            ("apertura-dentro-de-cerca", "```\n<!--\n```\n## Centro\n", True),
+            ("cerca-tilde-mas-corta-no-cierra", "~~~~\n~~~\n## Centro\n~~~~\n", False),
+            ("cerca-dentro-de-comentario-no-es-cerca", "<!-- a\n```\n-->\n## Centro\n", True),
+            ("encabezado-tras-cierre-en-la-misma-linea", "<!--\n## Centro\n--> ## Centro\n", False),
+            ("bloque-html-interrumpe-parrafo", "texto\n<!-- a\n## Centro\n-->\n", False),
+            ("indentado-tras-linea-en-blanco-es-codigo", "<!-- a -->\n\n    <!--\n## Centro\n", True),
+            ("cierre-de-cerca-con-espacios-finales", "```\nx\n``` \n## Centro\n", True),
+            ("encabezado-de-tercer-nivel-con-comentario", "### Centro <!-- x -->\n", False),
+            ("cierre-con-guion-espaciado-no-cierra", "<!-- a -- >\n## Centro\n-->\n", False),
+            # §4.2/§6.6 vs §4.6: el comentario en línea no cruza un encabezado; el bloque HTML sí.
+            ("comentario-en-linea-no-cruza-encabezado", "x <!-- a\n## Centro\n--> y\n", True),
+            ("bloque-html-oculta-encabezado", "<!-- a\n## Centro\n-->\n", False),
+            ("comentario-en-linea-cruza-lineas-del-parrafo", "x <!-- a\nb\n--> y\n## Centro\n", True),
+            ("comentario-en-linea-muere-en-linea-en-blanco", "x <!-- a\n\n## Centro\n-->\n", True),
+            ("cerca-interrumpe-comentario-en-linea", "x <!-- a\n```\nx\n```\n## Centro\n", True),
+            ("indentado-continua-el-parrafo-del-comentario", "x <!-- a\n    ## Centro\n--> y\n", False),
+            ("bloque-html-interrumpe-comentario-en-linea", "x <!-- a\n<!-- b\n## Centro\n-->\n", False),
         )
 
         def test_tabla_commonmark_de_comentarios_cercas_y_encabezados(self):
@@ -696,14 +773,14 @@ def self_test():
                         self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr, marca.exists()),
                                          (2, "", f"ERROR ID inválido: sha256={huella}\n", False))
 
-        def test_paridad_acepta_los_20_ids(self):
+        def test_paridad_acepta_los_25_ids(self):
             verificador = Path(__file__).resolve()
             runner = verificador.with_name("paridad") / "ejecutar.py"
             resultado = subprocess.run([sys.executable, "-B", str(runner), str(verificador), "--lang", "py"],
                                        capture_output=True, text=True)
             self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr),
                              (0, "AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json\n"
-                                 "Paridad: 20/20 casos\n", ""))
+                                 "Paridad: 25/25 casos\n", ""))
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")
