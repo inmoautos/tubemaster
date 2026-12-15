@@ -1,5 +1,5 @@
-# Parity fixture v1 SHA-256: 4eaa78c67fe9bc55619369e1c9e6fdae806a5f133988bf563eb24bbf50a7278d
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 87d04429b2f6841a0f49e9eed20525dd47dd91eb29093ab773ce5ae12a6589df
+# Parity fixture v1 SHA-256: eecb9e71120b040b1325bf6bc03132ddff8b11cd3ee9b4898abcd18782299fa6
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 7d7239075c5d4d6011bca6f45d1084a95417a0e02c333070be5a69bfce7fde32
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -139,19 +139,35 @@ def parsear_url(url):
 
 
 
-def _buscar_comentario(linea, desde):
-    """Index of the first '<!--' at or after desde that is not inside a same-line inline code span, or -1."""
+def _apertura_de_comentario(linea, desde):
+    """Index of the next unescaped '<!--' outside inline code spans, or -1.
+
+    CommonMark 0.31: a backslash before ASCII punctuation escapes it (§2.4), so '\\<!--' is
+    text and '\\\\<!--' is an escaped backslash plus a real opener; a code span is a backtick
+    run closed by a run of equal length, an unmatched run is literal (§6.1).
+    """
     i = desde
     while i < len(linea):
-        if linea[i] == "`":
-            n = 1
-            while i + n < len(linea) and linea[i + n] == "`":
-                n += 1
-            cierre = re.search(r"(?<!`)`{%d}(?!`)" % n, linea[i + n:])
-            if cierre:
-                i += n + cierre.end()
-                continue
-            i += n
+        c = linea[i]
+        if c == "\\" and i + 1 < len(linea) and linea[i + 1] in PUNTUACION_ASCII:
+            i += 2
+        elif c == "`":
+            j = i
+            while j < len(linea) and linea[j] == "`":
+                j += 1
+            n = j - i
+            k = j
+            while k < len(linea):
+                if linea[k] == "`":
+                    m = k
+                    while m < len(linea) and linea[m] == "`":
+                        m += 1
+                    if m - k == n:
+                        break
+                    k = m
+                else:
+                    k += 1
+            i = (k + n) if k < len(linea) else j  # An unmatched run is literal text.
         elif linea.startswith("<!--", i):
             return i
         else:
@@ -159,12 +175,30 @@ def _buscar_comentario(linea, desde):
     return -1
 
 
+PUNTUACION_ASCII = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+
 def encabezado_centro(texto):
-    """True when a real '## Centro' heading exists outside fenced code blocks and HTML comments."""
+    """True when a real '## Centro' heading exists outside code blocks and HTML comments.
+
+    Rules (CommonMark 0.31):
+    - §4.2 ATX heading: ^ {0,3}#{1,6}([ \\t]|$); level 2 whose text starts with 'Centro'.
+    - §4.4 indented code: 4+ columns of indent, when it does not continue a paragraph; it
+      holds no headings and opens no comments.
+    - §4.5 fences: 0-3 spaces of indent, >=3 of '`' or '~'; a backtick fence's info string has
+      no backtick; it closes with the same character, >= the opening length, and no info string.
+    - §4.6/§6.6 HTML comment: '<!--' opens it unless escaped (§2.4) or inside an inline code
+      span (§6.1); it ends at '-->'. Inside a fence nothing opens a comment.
+    A line touched by a comment never counts as a fence or a heading.
+    """
     cerca = ""
     en_comentario = False
+    parrafo = False
     for linea in texto.splitlines():
-        resto, tocada, desde_comentario = linea, en_comentario, en_comentario
+        sangria = len(linea.expandtabs(4)) - len(linea.expandtabs(4).lstrip(" "))
+        if not cerca and not en_comentario and sangria >= 4 and not parrafo:
+            continue  # Indented code block (§4.4).
+        resto, tocada = linea, en_comentario
         if not cerca or en_comentario:
             partes, i = [], 0
             while i < len(linea):
@@ -175,7 +209,7 @@ def encabezado_centro(texto):
                     else:
                         en_comentario, i = False, fin + 3
                 else:
-                    ini = _buscar_comentario(linea, i)
+                    ini = _apertura_de_comentario(linea, i)
                     if ini < 0:
                         partes.append(linea[i:])
                         i = len(linea)
@@ -183,16 +217,24 @@ def encabezado_centro(texto):
                         partes.append(linea[i:ini])
                         en_comentario, tocada, i = True, True, ini + 4
             resto = "".join(partes)
-        if desde_comentario or (tocada and linea.lstrip().startswith("<!--")):
-            continue  # A line that starts inside or with a comment never counts as a fence or a heading.
-        marca = re.match(r"^\s*(`{3,}|~{3,})(.*)$", resto)
+        if tocada:
+            parrafo = True
+            continue
+        marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", resto)
+        if marca and marca[1][0] == "`" and "`" in marca[2] and not cerca:
+            marca = None  # A backtick fence cannot carry a backtick in its info string.
+        parrafo = bool(resto.strip()) and not marca
         if marca:
             if not cerca:
                 cerca = marca[1]
             elif marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
                 cerca = ""
-        elif not cerca and re.match(r"^## Centro(\s|$|[—:-])", resto):
-            return True
+        elif not cerca:
+            atx = re.match(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", resto)
+            if atx:
+                parrafo = False
+                if len(atx[1]) == 2 and re.match(r"Centro(\s|$|[—:-])", atx[2] or ""):
+                    return True
     return False
 
 
@@ -467,6 +509,37 @@ def self_test():
             (self.repo / "AGENTS.md").write_text("<!-- real\n## Centro\n-->\nSegundo Cerebro\n", encoding="utf-8")
             self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
 
+        # Tabla CommonMark 0.31 (texto, ¿el «## Centro» cuenta?): §2.4 escapes, §4.4 código
+        # indentado, §4.5 cercas, §6.1 código en línea, §4.6/§6.6 comentarios HTML.
+        CASOS_COMMONMARK = (
+            ("escapado", "\\<!--\n## Centro\n", True),
+            ("barra-escapada-y-apertura", "\\\\<!--\n## Centro\n-->\n", False),
+            ("codigo-en-linea", "`<!--`\n## Centro\n", True),
+            ("backtick-sin-par", "`<!--\n## Centro\n-->\n", False),
+            ("backtick-escapado", "\\`<!--\n## Centro\n-->\n", False),
+            ("codigo-indentado-no-abre", "    <!--\n## Centro\n", True),
+            ("indentado-tras-parrafo-abre", "texto\n    <!--\n## Centro\n-->\n", False),
+            ("encabezado-indentado-es-codigo", "    ## Centro\n", False),
+            ("encabezado-con-tres-espacios", "   ## Centro\n", True),
+            ("cierre-con-info-no-cierra", "```\n## Centro\n```js\n## Centro\n", False),
+            ("cerca-con-info", "```js\n## Centro\n```\n", False),
+            ("cerca-backtick-con-backtick-en-info", "``` `x`\n## Centro\n", True),
+            ("comentario-multilinea", "<!-- a\n\nb\n## Centro\n-->\n", False),
+            ("encabezado-tras-cierre", "<!-- a\nb -->\n## Centro\n", True),
+            ("sin-espacio-no-es-encabezado", "##Centro\n", False),
+        )
+
+        def test_tabla_commonmark_de_comentarios_cercas_y_encabezados(self):
+            self.engram("upstream/demo")
+            sin_centro = "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1"
+            for nombre, texto, cuenta in self.CASOS_COMMONMARK:
+                with self.subTest(nombre):
+                    (self.repo / "AGENTS.md").write_text(texto + "Segundo Cerebro\n", encoding="utf-8")
+                    if cuenta:
+                        self.salida(0, self.ok)
+                    else:
+                        self.salida(1, sin_centro)
+
         def test_origin_sigue_funcionando(self):
             self.engram("upstream/demo")
             self.salida(0, self.ok)
@@ -623,14 +696,14 @@ def self_test():
                         self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr, marca.exists()),
                                          (2, "", f"ERROR ID inválido: sha256={huella}\n", False))
 
-        def test_paridad_acepta_los_13_ids(self):
+        def test_paridad_acepta_los_20_ids(self):
             verificador = Path(__file__).resolve()
             runner = verificador.with_name("paridad") / "ejecutar.py"
             resultado = subprocess.run([sys.executable, "-B", str(runner), str(verificador), "--lang", "py"],
                                        capture_output=True, text=True)
             self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr),
                              (0, "AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json\n"
-                                 "Paridad: 13/13 casos\n", ""))
+                                 "Paridad: 20/20 casos\n", ""))
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")

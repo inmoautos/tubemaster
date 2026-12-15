@@ -120,7 +120,7 @@ def correr_caso(caso, comando):
 
         estado = caso["git"]
         # Los archivos de git.add viven solo en el índice: nunca llegan al árbol de trabajo.
-        solo_indice = set(estado.get("add", [])) if estado.get("init", True) else set()
+        solo_indice = set(estado["add"]) if estado.get("init", True) else set()
         contenidos = {}
         for nombre, valor in caso["archivos"].items():
             ruta = Path(nombre)
@@ -136,9 +136,9 @@ def correr_caso(caso, comando):
 
         if estado.get("init", True):
             git("init", "--quiet", "--template=")
-            for nombre, url in estado.get("remotes", {}).items():
+            for nombre, url in estado["remotes"].items():
                 git("remote", "add", "--", nombre, url)
-            añadidos = estado.get("add", [])
+            añadidos = estado["add"]
             if añadidos:
                 if not set(añadidos).issubset(caso["archivos"]):
                     raise ValueError("git.add solo admite archivos del fixture")
@@ -148,7 +148,7 @@ def correr_caso(caso, comando):
             if estado.get("indice_corrupto"):
                 with (repo / ".git/index").open("xb") as indice:
                     indice.write(b"not a valid Git index\n")
-        elif estado.get("remotes", {}) or estado.get("add", []):
+        elif estado["remotes"] or estado["add"]:
             raise ValueError("un caso sin repo no admite remotos ni git.add")
 
         return subprocess.run([*comando, str(repo)], cwd=repo, env=env,
