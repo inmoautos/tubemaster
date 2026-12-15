@@ -84,12 +84,12 @@ def es_raiz(repo):
 def remotos(repo):
     """Every configured remote as (scheme, host, owner/repo); local or unknown URLs are dropped."""
     git = ["git", "-C", str(repo), "remote"]
-    nombres = subprocess.run(git, capture_output=True, text=True)
+    nombres = subprocess.run(git, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if nombres.returncode != 0:
         return set()
     encontrados = set()
     for nombre in nombres.stdout.splitlines():
-        urls = subprocess.run([*git, "get-url", "--all", nombre], capture_output=True, text=True)
+        urls = subprocess.run([*git, "get-url", "--all", nombre], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if urls.returncode != 0:
             continue
         for url in urls.stdout.splitlines():
@@ -102,7 +102,7 @@ def remotos(repo):
 def origin_github(repo):
     """owner/repo slugs of the GitHub https/ssh URLs of the remote named exactly 'origin'."""
     urls = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--all", "origin"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if urls.returncode != 0:
         return set()
     ids = (parsear_url(u) for u in urls.stdout.splitlines())
@@ -139,6 +139,26 @@ def parsear_url(url):
 
 
 
+def _buscar_comentario(linea, desde):
+    """Index of the first '<!--' at or after desde that is not inside a same-line inline code span, or -1."""
+    i = desde
+    while i < len(linea):
+        if linea[i] == "`":
+            n = 1
+            while i + n < len(linea) and linea[i + n] == "`":
+                n += 1
+            cierre = re.search(r"(?<!`)`{%d}(?!`)" % n, linea[i + n:])
+            if cierre:
+                i += n + cierre.end()
+                continue
+            i += n
+        elif linea.startswith("<!--", i):
+            return i
+        else:
+            i += 1
+    return -1
+
+
 def encabezado_centro(texto):
     """True when a real '## Centro' heading exists outside fenced code blocks and HTML comments."""
     cerca = ""
@@ -155,7 +175,7 @@ def encabezado_centro(texto):
                     else:
                         en_comentario, i = False, fin + 3
                 else:
-                    ini = linea.find("<!--", i)
+                    ini = _buscar_comentario(linea, i)
                     if ini < 0:
                         partes.append(linea[i:])
                         i = len(linea)
@@ -327,10 +347,11 @@ def main(argv):
         return 1
     engram, error_engram = leer_engram(repo)
     esperado = args.remote
-    github_exacto = set()
-    candidatos_ident = remotos(repo)
-    candidatos = {slug for _, _, slug in candidatos_ident}
-    github_exacto = origin_github(repo)
+    if esperado is None:
+        candidatos = {slug for _, _, slug in remotos(repo)}
+        github_exacto = origin_github(repo)
+    else:  # --remote supplies the identity: Git remotes are not read at all.
+        candidatos, github_exacto = set(), set()
     if esperado is None:
         declarado = engram.get("remote")
         if isinstance(declarado, str) and declarado in candidatos:
@@ -426,6 +447,25 @@ def self_test():
             self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1")
             self.git("remote", "add", "fork", f"git@github.com:{self.remoto}.git")
             self.salida(0, self.ok)
+
+        def test_remote_explicito_no_lee_remotos_no_utf8(self):
+            self.engram(self.remoto)
+            self.git("remote", "add", "local", os.fsdecode(b"/tmp/\xff-remoto"))
+            self.salida(0, self.ok, args=("--remote", self.remoto))
+
+        def test_remotos_no_utf8_no_abortan_sin_remote(self):
+            self.engram("upstream/demo")
+            self.git("remote", "add", "local", os.fsdecode(b"/tmp/\xff-remoto"))
+            self.salida(0, self.ok)
+
+        def test_comentario_en_codigo_en_linea_no_oculta_centro(self):
+            self.engram("upstream/demo")
+            (self.repo / "AGENTS.md").write_text("Usa `<!--` aqui\n## Centro\nSegundo Cerebro\n", encoding="utf-8")
+            self.salida(0, self.ok)
+            (self.repo / "AGENTS.md").write_text("Usa ``<!-- x`` aqui\n## Centro\nSegundo Cerebro\n", encoding="utf-8")
+            self.salida(0, self.ok)
+            (self.repo / "AGENTS.md").write_text("<!-- real\n## Centro\n-->\nSegundo Cerebro\n", encoding="utf-8")
+            self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
 
         def test_origin_sigue_funcionando(self):
             self.engram("upstream/demo")
