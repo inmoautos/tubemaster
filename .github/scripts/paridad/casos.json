@@ -1,5 +1,5 @@
 {
-  "canon": "98506b76695182363e20cffe13b155a5c217235b2d1b2e929b06764fa0e87b8a",
+  "canon": "1a9301472c1bdafd24ffba3377d1c401fcdd255354142a503143827335eeed73",
   "casos": [
     {
       "archivos": {
@@ -191,7 +191,10 @@
         ],
         "remotes": {
           "origin": "https://github.com/fixture/paridad-demo.git"
-        }
+        },
+        "solo_indice": [
+          ".env"
+        ]
       },
       "id": "secreto-rastreado",
       "reglas": [
@@ -464,8 +467,27 @@
         "centro"
       ],
       "salida": 1
+    },
+    {
+      "archivos": {
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        "AGENTS.md": "## Centro — fuente\t\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
+      },
+      "git": {
+        "add": [],
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        }
+      },
+      "id": "centro-con-tabulador-en-descripcion",
+      "reglas": [
+        "centro"
+      ],
+      "salida": 1
     }
   ],
   "version": 1,
-  "sha256": "0afa2e6e08344a739b733de8398759edbd46787d63b3dbb79711be40c4241b74"
+  "sha256": "f14d5515f7d147b33325be1b6b5e4d413c54afb5176143930f397a766d49401b"
 }

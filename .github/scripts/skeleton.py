@@ -1,17 +1,17 @@
-# Parity fixture v1 SHA-256: 0afa2e6e08344a739b733de8398759edbd46787d63b3dbb79711be40c4241b74
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 98506b76695182363e20cffe13b155a5c217235b2d1b2e929b06764fa0e87b8a
+# Parity fixture v1 SHA-256: f14d5515f7d147b33325be1b6b5e4d413c54afb5176143930f397a766d49401b
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 1a9301472c1bdafd24ffba3377d1c401fcdd255354142a503143827335eeed73
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
-Verification exits 0 on success and 1 on failure. Without --remote, a match
-against any configured Git remote is accepted.
+Verification exits 0 on success and 1 on failure. Without --remote, the identity comes only from the
+effective fetch URL of 'origin' (`git remote get-url origin`).
 Caps follow _meta/config/topes-documentos.json (AGENTS.md: 120 lines, 12000 bytes).
 EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
 FALLA: indice-git means Git could not list the tracked files to check for secrets.
 Tracked secret names are exempt only when their final suffix is .example or .template (case-insensitive).
 The checked folder must be the top level of its Git work tree; remotes must be network URLs with owner/repo.
-An exemption applies only to an explicit --remote or an exact GitHub origin (host github.com, https or ssh).
+An exemption applies only to an explicit --remote or an exact GitHub origin fetch URL (host github.com, https or ssh).
 The Centro heading follows the strict format contract documented in estado_centro (not a renderer).
 AGENTS.md must decode as UTF-8; the registry rejects any fecha that is not a real YYYY-MM-DD date.
 Diagnostics always use fixed rule wording and item counts, not input paths or text.
@@ -82,32 +82,25 @@ def es_raiz(repo):
         return False
 
 
+def origen(repo):
+    """(scheme, host, owner/repo) of the effective fetch URL of 'origin'; VACIO when absent or local."""
+    r = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"],
+                       capture_output=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        return VACIO
+    return parsear_url(r.stdout.removesuffix("\n"))
+
+
 def remotos(repo):
-    """Every configured remote as (scheme, host, owner/repo); local or unknown URLs are dropped."""
-    git = ["git", "-C", str(repo), "remote"]
-    nombres = subprocess.run(git, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if nombres.returncode != 0:
-        return set()
-    encontrados = set()
-    for nombre in nombres.stdout.splitlines():
-        urls = subprocess.run([*git, "get-url", "--all", nombre], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if urls.returncode != 0:
-            continue
-        for url in urls.stdout.splitlines():
-            identidad = parsear_url(url)
-            if identidad[2]:
-                encontrados.add(identidad)
-    return encontrados
+    """Identity candidates: only the effective fetch URL of 'origin' (never push or secondary URLs)."""
+    identidad = origen(repo)
+    return {identidad} if identidad[2] else set()
 
 
 def origin_github(repo):
-    """owner/repo slugs of the GitHub https/ssh URLs of the remote named exactly 'origin'."""
-    urls = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--all", "origin"],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if urls.returncode != 0:
-        return set()
-    ids = (parsear_url(u) for u in urls.stdout.splitlines())
-    return {slug for esq, host, slug in ids if slug and esq in ("https", "ssh") and host == "github.com"}
+    """owner/repo slug of origin when its fetch URL is a GitHub https/ssh URL."""
+    esq, host, slug = origen(repo)
+    return {slug} if slug and esq in ("https", "ssh") and host == "github.com" else set()
 
 
 def parsear_url(url):
@@ -140,7 +133,9 @@ def parsear_url(url):
 
 
 
-CENTRO_EXACTO = re.compile(r"## Centro(?: +— [^<]*)?")  # matched against the line without trailing spaces; linear, no nested quantifiers
+# Only ASCII space and tab count as blank, so every port (Python strip, JS trim) agrees byte for byte.
+BLANCOS = " \t"
+CENTRO_EXACTO = re.compile(r"## Centro(?: +— [^<\t]*)?")  # matched against the line without trailing spaces (never tabs: rstrip(" ")); linear, no nested quantifiers
 MARCA_DE_LISTA = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
 CERCA = re.compile(r"(`{3,}|~{3,})(.*)$")
 
@@ -151,7 +146,7 @@ def estado_centro(texto):
     This is a FORMAT CONTRACT, not a Markdown renderer: it never emulates CommonMark and fails
     closed (anything doubtful is rejected). AGENTS.md passes only when:
     (a) some line is exactly '## Centro', optionally followed by ' — <description>' (spaces, an
-        em dash, spaces, text without '<') and trailing spaces, starting at column 0 (no
+        em dash, spaces, text without '<' or tab) and trailing spaces (only spaces are stripped, never tabs), starting at column 0 (no
         indentation, no tab, no other trailing text such as '## Centro x' or '## Centro<!-- -->x');
     (b) that line is not inside a fenced block. A fence line is one whose stripped form, after an
         optional list marker ('-', '*', '+', '1.', '1)'), starts with ``` or ~~~ at any
@@ -167,10 +162,10 @@ def estado_centro(texto):
     for linea in texto.splitlines():
         if cerca:
             # A closing fence is the bare fence line; a list marker never closes an open fence.
-            marca = CERCA.match(linea.strip())
-            if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
+            marca = CERCA.match(linea.strip(BLANCOS))
+            if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip(BLANCOS):
                 cerca = ""
-        elif marca := CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(), count=1)):
+        elif marca := CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(BLANCOS), count=1)):
             cerca = marca[1]
         elif CENTRO_EXACTO.fullmatch(linea.rstrip(" ")):
             return "comentario" if any("<!--" in anterior for anterior in previo) else "ok"
@@ -428,11 +423,31 @@ def self_test():
             self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1",
                         args=("--remote", "upstream/demo"))
 
-        def test_remote_no_tiene_que_ser_origin(self):
+        def test_otro_remoto_no_aporta_identidad(self):
             self.engram(self.remoto)
             self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1")
             self.git("remote", "add", "fork", f"git@github.com:{self.remoto}.git")
-            self.salida(0, self.ok)
+            self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1")
+
+        def test_url_secundaria_o_push_de_origin_no_exime(self):
+            self.engram(self.centro)
+            (self.repo / "AGENTS.md").write_text("Sin puntero\n", encoding="utf-8")
+            sin_centro = "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1"
+            discrepa = "FALLA: engram.json no coincide con el remoto; cantidad=1"
+            exento = f"https://github.com/{self.centro}.git"
+            self.git("remote", "set-url", "--push", "origin", exento)
+            self.salida(1, sin_centro, discrepa)
+            self.git("remote", "set-url", "--add", "origin", exento)
+            self.salida(1, sin_centro, discrepa)
+            self.git("remote", "add", "otro", exento)
+            self.salida(1, sin_centro, discrepa)
+
+        def test_origin_efectivo_exento_sigue_eximiendo(self):
+            self.engram(self.centro)
+            (self.repo / "AGENTS.md").write_text("Sin puntero\n", encoding="utf-8")
+            self.git("remote", "set-url", "origin", f"git@github.com:{self.centro}.git")
+            self.git("remote", "set-url", "--add", "origin", "https://github.com/upstream/demo.git")
+            self.salida(0, self.aviso_exencion, self.ok)
 
         def test_remote_explicito_no_lee_remotos_no_utf8(self):
             self.engram(self.remoto)
@@ -464,6 +479,8 @@ def self_test():
             ("guion-con-comentario", "## Centro — fuente <!-- x -->\n", "ausente"),
             ("guion-pegado", "## Centro—fuente\n", "ausente"),
             ("lista-dentro-de-cerca-no-cierra", "```\n- ```\n## Centro\n```\n", "ausente"),
+            ("cierre-con-bom-no-cierra", "```\n```\ufeff\n## Centro\n", "ausente"),
+            ("cierre-con-control-no-cierra", "```\n```\x1f\n## Centro\n", "ausente"),
             ("guion-espacios-largos", "## Centro — " + " " * 5000 + "x\n", "ok"),
             ("dentro-de-cerca", "```md\n## Centro\n```\n", "ausente"),
             ("dentro-de-cerca-tilde", "~~~\n## Centro\n~~~\n", "ausente"),
@@ -476,6 +493,8 @@ def self_test():
             ("tercer-nivel", "### Centro\n", "ausente"),
             ("sin-espacio", "##Centro\n", "ausente"),
             ("tabulador-final", "## Centro\t\n", "ausente"),
+            ("guion-con-tabulador-final", "## Centro — fuente\t\n", "ausente"),
+            ("guion-vacio-con-tabulador", "## Centro — \t\n", "ausente"),
             ("minuscula", "## centro\n", "ausente"),
             ("sin-encabezado", "Segundo Cerebro\n", "ausente"),
             ("comentario-antes", "<!-- nota -->\n## Centro\n", "comentario"),
@@ -662,14 +681,14 @@ def self_test():
                         self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr, marca.exists()),
                                          (2, "", f"ERROR ID inválido: sha256={huella}\n", False))
 
-        def test_paridad_acepta_los_24_ids(self):
+        def test_paridad_acepta_los_25_ids(self):
             verificador = Path(__file__).resolve()
             runner = verificador.with_name("paridad") / "ejecutar.py"
             resultado = subprocess.run([sys.executable, "-B", str(runner), str(verificador), "--lang", "py"],
                                        capture_output=True, text=True)
             self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr),
                              (0, "AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json\n"
-                                 "Paridad: 24/24 casos\n", ""))
+                                 "Paridad: 25/25 casos\n", ""))
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")

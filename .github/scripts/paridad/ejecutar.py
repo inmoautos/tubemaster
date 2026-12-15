@@ -4,8 +4,10 @@ En casos.json v1, canon es SHA-256 de los bytes de verificar.py. sha256 es
 SHA-256 del JSON sin el campo sha256, con claves ordenadas, UTF-8 sin escapes
 ASCII forzados y separadores compactos (",", ":"). Cada archivo contiene texto
 UTF-8 literal o {texto, repetir, veces} para el relleno de los casos de tope.
-git.init:false deja un directorio sin inicializar; git.add inserta solo en el índice
-(blob + update-index; el archivo nunca se escribe) para probar archivos ya rastreados. git.indice_corrupto:true
+git.init:false deja un directorio sin inicializar; git.add rastrea cada archivo
+como git add normal: queda en el disco y en el índice. La clave opcional git.solo_indice
+(subconjunto de git.add) lo deja únicamente en el índice (blob + update-index; el archivo
+nunca se escribe en disco), p. ej. un archivo de secretos. git.indice_corrupto:true
 crea un índice inválido en un repo inicializado sin git.add. Cada ID debe ser un
 slug ASCII en minúsculas: [a-z0-9][a-z0-9-]* con al menos una letra a-z.
 En un caso con salida 0 (p. ej. remoto-barra), reglas etiqueta la regresión;
@@ -119,16 +121,18 @@ def correr_caso(caso, comando):
                                   capture_output=True, encoding="utf-8", timeout=30)
 
         estado = caso["git"]
-        # Los archivos de git.add viven solo en el índice: nunca llegan al árbol de trabajo.
-        solo_indice = set(estado["add"]) if estado.get("init", True) else set()
+        # Solo los de git.solo_indice viven únicamente en el índice; el resto de git.add va a disco.
+        solo_indice = set(estado.get("solo_indice", []))
+        if not solo_indice <= set(estado["add"]):
+            raise ValueError("git.solo_indice debe ser subconjunto de git.add")
         contenidos = {}
         for nombre, valor in caso["archivos"].items():
             ruta = Path(nombre)
             if not ruta.parts or ruta.anchor or ".." in ruta.parts or ".git" in ruta.parts:
                 raise ValueError("ruta de fixture inválida")
             texto = valor if isinstance(valor, str) else valor["texto"] + valor["repetir"] * valor["veces"]
+            contenidos[nombre] = texto
             if nombre in solo_indice:
-                contenidos[nombre] = texto
                 continue
             destino = repo / ruta
             destino.parent.mkdir(parents=True, exist_ok=True)
