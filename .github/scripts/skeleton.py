@@ -1,4 +1,4 @@
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: b3b349c8022f414e5a26c95e966ba45a9a885d017d5a1da4981cf1e30fdb56eb
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 87d04429b2f6841a0f49e9eed20525dd47dd91eb29093ab773ce5ae12a6589df
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -8,22 +8,29 @@ Caps follow _meta/config/topes-documentos.json (AGENTS.md: 120 lines, 12000 byte
 EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
 FALLA: indice-git means Git could not list the tracked files to check for secrets.
-Tracked secret names are exempt only when their final suffix is .example (case-insensitive).
+Tracked secret names are exempt only when their final suffix is .example or .template (case-insensitive).
+The checked folder must be the top level of its Git work tree; remotes must be network URLs with owner/repo.
+An exemption applies only to an explicit --remote or an exact GitHub origin (host github.com, https or ssh).
+AGENTS.md must decode as UTF-8; the registry rejects any fecha that is not a real YYYY-MM-DD date.
 Diagnostics always use fixed rule wording and item counts, not input paths or text.
 Tracked files are identified by the first 12 hex digits of SHA-256 of their repo-relative path.
 """
 import argparse
+from datetime import date
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 TOPE_FILAS = 120
 TOPE_BYTES = 12000
 REGLAS_EXIMIBLES = ("centro", "engram")
 ID_REMOTO = re.compile(r"[\w.-]+/[\w.-]+")
+VACIO = ("", "", "")
 EXENCIONES = {
     "inmoautos/segundo-cerebro-brain": {
         "razon": (
@@ -57,7 +64,24 @@ def es_repo(repo):
     return r.returncode == 0
 
 
+def es_raiz(repo):
+    """True when `repo` is the top level of its work tree.
+
+    A subfolder would inherit the parent's remote and `ls-files` would only scan the subfolder,
+    missing credentials tracked elsewhere in the repo, so it fails closed.
+    """
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True)
+    if r.returncode:
+        return False
+    try:
+        raiz = r.stdout.decode("utf-8").removesuffix("\n")
+        return os.path.samefile(raiz, repo)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def remotos(repo):
+    """Every configured remote as (scheme, host, owner/repo); local or unknown URLs are dropped."""
     git = ["git", "-C", str(repo), "remote"]
     nombres = subprocess.run(git, capture_output=True, text=True)
     if nombres.returncode != 0:
@@ -68,22 +92,84 @@ def remotos(repo):
         if urls.returncode != 0:
             continue
         for url in urls.stdout.splitlines():
-            m = re.search(r"(?:^|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
-            if m:
-                encontrados.add(m.group(1))
+            identidad = parsear_url(url)
+            if identidad[2]:
+                encontrados.add(identidad)
     return encontrados
 
 
+def parsear_url(url):
+    """(scheme, host, owner/repo) of one remote URL; ("", "", "") when it is not a network URL."""
+    if re.search(r"[\s\x00-\x1f\x7f\\\ufffd]", url):
+        return VACIO
+    if "://" not in url:
+        if re.match(r"^[A-Za-z]:", url):  # A drive letter is not an SSH host.
+            return VACIO
+        scp = re.fullmatch(r"((?:[^@:/]+@)?(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)):/?([^/].*)", url)
+        if not scp:
+            return VACIO
+        url = f"ssh://{scp[1]}/{scp[2]}"
+    try:
+        partes = urlsplit(url)
+        host, puerto = partes.hostname, partes.port  # Access validates the port, if present.
+    except ValueError:
+        return VACIO
+    if (partes.scheme not in ("https", "http", "ssh", "git", "git+ssh", "ssh+git")
+            or not host or not re.fullmatch(r"[A-Za-z0-9._-]+|[0-9a-fA-F:.]+", host)
+            or partes.query or partes.fragment):
+        return VACIO
+    m = re.fullmatch(r"/([\w.-]+)/([\w.-]+)/?", partes.path)
+    if not m:
+        return VACIO
+    owner, repo_slug = m[1], m[2].removesuffix(".git")
+    if owner in (".", "..") or repo_slug in ("", ".", ".."):
+        return VACIO
+    return partes.scheme, host.lower(), f"{owner}/{repo_slug}"
+
+
+
 def encabezado_centro(texto):
-    """True when a real '## Centro' heading exists outside fenced code blocks."""
-    cerca = False
+    """True when a real '## Centro' heading exists outside fenced code blocks and HTML comments."""
+    cerca = ""
+    en_comentario = False
     for linea in texto.splitlines():
-        if re.match(r"^\s*(?:```|~~~)", linea):
-            cerca = not cerca
-            continue
-        if not cerca and re.match(r"^## Centro(\s|$|[—:-])", linea):
+        resto, tocada = linea, en_comentario
+        if not cerca or en_comentario:
+            partes, i = [], 0
+            while i < len(linea):
+                if en_comentario:
+                    fin = linea.find("-->", i)
+                    if fin < 0:
+                        i = len(linea)
+                    else:
+                        en_comentario, i = False, fin + 3
+                else:
+                    ini = linea.find("<!--", i)
+                    if ini < 0:
+                        partes.append(linea[i:])
+                        i = len(linea)
+                    else:
+                        partes.append(linea[i:ini])
+                        en_comentario, tocada, i = True, True, ini + 4
+            resto = "".join(partes)
+        if tocada:
+            continue  # A line touched by a comment never counts as a fence or a heading.
+        marca = re.match(r"^\s*(`{3,}|~{3,})(.*)$", resto)
+        if marca:
+            if not cerca:
+                cerca = marca[1]
+            elif marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
+                cerca = ""
+        elif not cerca and re.match(r"^## Centro(\s|$|[—:-])", resto):
             return True
     return False
+
+
+def fecha_valida(valor):
+    try:
+        return re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", valor) is not None and bool(date.fromisoformat(valor))
+    except ValueError:
+        return False
 
 
 def cargar_exenciones():
@@ -97,6 +183,8 @@ def cargar_exenciones():
             valor = entrada.get(campo)
             if not isinstance(valor, str) or not valor.strip():
                 raise ValueError(f"campo inválido: {campo}")
+        if not fecha_valida(entrada["fecha"]):
+            raise ValueError("fecha inválida")
         reglas = entrada.get("reglas_exentas")
         if not isinstance(reglas, list) or not reglas or any(r not in REGLAS_EXIMIBLES for r in reglas):
             raise ValueError("reglas_exentas inválidas")
@@ -122,12 +210,15 @@ def revisar(repo, esperado, reglas_exentas, engram, error_engram):
         fallas.append(falla("AGENTS.md no existe"))
     else:
         datos = agents.read_bytes()
-        filas = len(datos.decode("utf-8").splitlines())
-        if filas > TOPE_FILAS or len(datos) > TOPE_BYTES:
-            fallas.append(falla("AGENTS.md supera el tope"))
-        texto = datos.decode("utf-8")
-        if "centro" not in reglas_exentas and (not encabezado_centro(texto) or "Segundo Cerebro" not in texto):
-            fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
+        try:
+            texto = datos.decode("utf-8")
+        except UnicodeDecodeError:
+            fallas.append(falla("AGENTS.md no se pudo decodificar como UTF-8"))
+        else:
+            if len(texto.splitlines()) > TOPE_FILAS or len(datos) > TOPE_BYTES:
+                fallas.append(falla("AGENTS.md supera el tope"))
+            if "centro" not in reglas_exentas and (not encabezado_centro(texto) or "Segundo Cerebro" not in texto):
+                fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
     if error_engram:
         fallas.append(error_engram)
     elif "engram" not in reglas_exentas:
@@ -160,8 +251,10 @@ def rastreados_secretos(repo):
     # No universal-newline conversion: the locator hashes the exact relative name.
     for ruta in r.stdout.decode("utf-8").split("\0"):
         nombre = ruta.rsplit("/", 1)[-1].lower()
-        # The example suffix is case-insensitive: a real repo tracks `.EXAMPLE` too.
-        if nombre.startswith(base) and not nombre.endswith(".example"):
+        # Same reach as the Cerebro .gitignore: `**/*.env`, `**/*.env.*`, `**/.envrc`; the sample
+        # suffix (.example, .template; case-insensitive) is the only name left versionable.
+        if (nombre.startswith(base) or nombre.endswith(base) or base + "." in nombre) \
+                and not nombre.endswith((".example", ".template")):
             salida.append(ruta)
     return salida
 
@@ -212,14 +305,22 @@ def main(argv):
         print("FALLA: " + falla("no es un directorio"))
         return 1
     if not es_repo(repo):
-        mensaje = ("no es un repositorio Git (git rev-parse --show-toplevel falló); "
+        mensaje = ("repo no es un repositorio Git (git rev-parse --show-toplevel falló); "
                    "las reglas de .gitignore y de remoto no se pueden evaluar")
-        print("FALLA: " + falla(f"repo {mensaje}"))
+        print("FALLA: " + falla(mensaje))
+        return 1
+    if not es_raiz(repo):
+        mensaje = ("repo no es un repositorio Git en su raíz (git rev-parse --show-toplevel difiere de la carpeta); "
+                   "una subcarpeta no hereda el remoto ni revisa todo el índice")
+        print("FALLA: " + falla(mensaje))
         return 1
     engram, error_engram = leer_engram(repo)
     esperado = args.remote
+    github_exacto = set()
+    candidatos_ident = remotos(repo)
+    candidatos = {slug for _, _, slug in candidatos_ident}
+    github_exacto = {slug for esq, host, slug in candidatos_ident if esq in ("https", "ssh") and host == "github.com"}
     if esperado is None:
-        candidatos = remotos(repo)
         declarado = engram.get("remote")
         if isinstance(declarado, str) and declarado in candidatos:
             esperado = declarado
@@ -229,6 +330,8 @@ def main(argv):
     fallas = []
     try:
         exencion = cargar_exenciones().get(esperado)
+        if exencion and args.remote is None and esperado not in github_exacto:
+            exencion = None
     except ValueError:
         fallas.append(falla("registro de exenciones inválido"))
     else:
