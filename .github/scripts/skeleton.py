@@ -1,5 +1,5 @@
-# Parity fixture v1 SHA-256: 77f9917908c3bf52d86f18ed4306c884bc03956de562c9ab9005a7b9eaa99e13
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: aef10f73f01a5582a2a4735014356d74503e70e58b25e2895641287fe732ff1f
+# Parity fixture v1 SHA-256: 0afa2e6e08344a739b733de8398759edbd46787d63b3dbb79711be40c4241b74
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 98506b76695182363e20cffe13b155a5c217235b2d1b2e929b06764fa0e87b8a
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -140,7 +140,7 @@ def parsear_url(url):
 
 
 
-CENTRO_EXACTO = re.compile(r"## Centro(?: +— +[^<]*?)? *")
+CENTRO_EXACTO = re.compile(r"## Centro(?: +— [^<]*)?")  # matched against the line without trailing spaces; linear, no nested quantifiers
 MARCA_DE_LISTA = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
 CERCA = re.compile(r"(`{3,}|~{3,})(.*)$")
 
@@ -165,13 +165,14 @@ def estado_centro(texto):
     cerca = ""
     previo = []
     for linea in texto.splitlines():
-        marca = CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(), count=1))
         if cerca:
+            # A closing fence is the bare fence line; a list marker never closes an open fence.
+            marca = CERCA.match(linea.strip())
             if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
                 cerca = ""
-        elif marca:
+        elif marca := CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(), count=1)):
             cerca = marca[1]
-        elif CENTRO_EXACTO.fullmatch(linea):
+        elif CENTRO_EXACTO.fullmatch(linea.rstrip(" ")):
             return "comentario" if any("<!--" in anterior for anterior in previo) else "ok"
         previo.append(linea)
     return "ausente"
@@ -462,6 +463,8 @@ def self_test():
             ("guion-final", "## Centro — fuente\n", "ok"),
             ("guion-con-comentario", "## Centro — fuente <!-- x -->\n", "ausente"),
             ("guion-pegado", "## Centro—fuente\n", "ausente"),
+            ("lista-dentro-de-cerca-no-cierra", "```\n- ```\n## Centro\n```\n", "ausente"),
+            ("guion-espacios-largos", "## Centro — " + " " * 5000 + "x\n", "ok"),
             ("dentro-de-cerca", "```md\n## Centro\n```\n", "ausente"),
             ("dentro-de-cerca-tilde", "~~~\n## Centro\n~~~\n", "ausente"),
             ("cerca-sin-cerrar", "```\n## Centro\n", "ausente"),

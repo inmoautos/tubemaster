@@ -1,5 +1,5 @@
 {
-  "canon": "aef10f73f01a5582a2a4735014356d74503e70e58b25e2895641287fe732ff1f",
+  "canon": "98506b76695182363e20cffe13b155a5c217235b2d1b2e929b06764fa0e87b8a",
   "casos": [
     {
       "archivos": {
@@ -466,6 +466,6 @@
       "salida": 1
     }
   ],
-  "sha256": "77f9917908c3bf52d86f18ed4306c884bc03956de562c9ab9005a7b9eaa99e13",
-  "version": 1
+  "version": 1,
+  "sha256": "0afa2e6e08344a739b733de8398759edbd46787d63b3dbb79711be40c4241b74"
 }
