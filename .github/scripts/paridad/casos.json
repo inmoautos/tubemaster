@@ -1,5 +1,5 @@
 {
-  "canon": "9802a9c52c0479e0ad6a71ec78b9b1e8aa0c541fd991a13a866d5d003ab4e55a",
+  "canon": "aef10f73f01a5582a2a4735014356d74503e70e58b25e2895641287fe732ff1f",
   "casos": [
     {
       "archivos": {
@@ -259,63 +259,6 @@
     {
       "archivos": {
         ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "`<!--`\n## Centro\nSegundo Cerebro\n",
-        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
-        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
-      },
-      "git": {
-        "add": [],
-        "remotes": {
-          "origin": "https://github.com/fixture/paridad-demo.git"
-        }
-      },
-      "id": "centro-tras-codigo-con-comentario",
-      "reglas": [
-        "centro"
-      ],
-      "salida": 0
-    },
-    {
-      "archivos": {
-        ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "\\<!--\n## Centro\nSegundo Cerebro\n",
-        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
-        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
-      },
-      "git": {
-        "add": [],
-        "remotes": {
-          "origin": "https://github.com/fixture/paridad-demo.git"
-        }
-      },
-      "id": "centro-tras-comentario-escapado",
-      "reglas": [
-        "centro"
-      ],
-      "salida": 0
-    },
-    {
-      "archivos": {
-        ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "    <!--\n## Centro\nSegundo Cerebro\n",
-        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
-        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
-      },
-      "git": {
-        "add": [],
-        "remotes": {
-          "origin": "https://github.com/fixture/paridad-demo.git"
-        }
-      },
-      "id": "centro-tras-codigo-indentado",
-      "reglas": [
-        "centro"
-      ],
-      "salida": 0
-    },
-    {
-      "archivos": {
-        ".gitignore": ".env\n.env.*\n!.env.example\n",
         "AGENTS.md": "   ## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
@@ -327,25 +270,6 @@
         }
       },
       "id": "centro-con-tres-espacios",
-      "reglas": [
-        "centro"
-      ],
-      "salida": 0
-    },
-    {
-      "archivos": {
-        ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "<!-- a\n\nb\n## Centro\n-->\nSegundo Cerebro\n",
-        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
-        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
-      },
-      "git": {
-        "add": [],
-        "remotes": {
-          "origin": "https://github.com/fixture/paridad-demo.git"
-        }
-      },
-      "id": "centro-en-comentario-multilinea",
       "reglas": [
         "centro"
       ],
@@ -392,7 +316,7 @@
     {
       "archivos": {
         ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "## Centro <!-- nota -->\nSegundo Cerebro\n",
+        "AGENTS.md": "<!-- nota -->\n## Centro\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
       },
@@ -402,24 +326,7 @@
           "origin": "https://github.com/fixture/paridad-demo.git"
         }
       },
-      "id": "centro-con-comentario-final",
-      "reglas": [],
-      "salida": 0
-    },
-    {
-      "archivos": {
-        ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "```markdown <!-- nota -->\n## Centro\n```\nSegundo Cerebro\n",
-        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
-        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
-      },
-      "git": {
-        "add": [],
-        "remotes": {
-          "origin": "https://github.com/fixture/paridad-demo.git"
-        }
-      },
-      "id": "centro-en-cerca-con-comentario-en-info",
+      "id": "centro-con-comentario-antes",
       "reglas": [
         "centro"
       ],
@@ -428,7 +335,7 @@
     {
       "archivos": {
         ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "<!-- a\n-->\n    <!--\n## Centro\nSegundo Cerebro\n",
+        "AGENTS.md": "## Centro<!-- nota -->américa\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
       },
@@ -438,14 +345,73 @@
           "origin": "https://github.com/fixture/paridad-demo.git"
         }
       },
-      "id": "centro-tras-cierre-de-bloque-html",
-      "reglas": [],
+      "id": "centro-pegado-a-comentario",
+      "reglas": [
+        "centro"
+      ],
+      "salida": 1
+    },
+    {
+      "archivos": {
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        "AGENTS.md": "## Centro x\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
+      },
+      "git": {
+        "add": [],
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        }
+      },
+      "id": "centro-con-texto-final",
+      "reglas": [
+        "centro"
+      ],
+      "salida": 1
+    },
+    {
+      "archivos": {
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        "AGENTS.md": "- ```md\n  ## Centro\n  ````\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
+      },
+      "git": {
+        "add": [],
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        }
+      },
+      "id": "centro-en-cerca-de-lista",
+      "reglas": [
+        "centro"
+      ],
+      "salida": 1
+    },
+    {
+      "archivos": {
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        "AGENTS.md": "```\nx\n```\n## Centro\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
+      },
+      "git": {
+        "add": [],
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        }
+      },
+      "id": "centro-tras-cerca-cerrada",
+      "reglas": [
+        "centro"
+      ],
       "salida": 0
     },
     {
       "archivos": {
         ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "x <!-- a\n## Centro\n--> y\nSegundo Cerebro\n",
+        "AGENTS.md": "## Centro  \nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
       },
@@ -455,14 +421,16 @@
           "origin": "https://github.com/fixture/paridad-demo.git"
         }
       },
-      "id": "centro-tras-comentario-en-linea-sin-cruzar-encabezado",
-      "reglas": [],
+      "id": "centro-con-espacios-finales",
+      "reglas": [
+        "centro"
+      ],
       "salida": 0
     },
     {
       "archivos": {
         ".gitignore": ".env\n.env.*\n!.env.example\n",
-        "AGENTS.md": "<!-- a\n## Centro\n-->\nSegundo Cerebro\n",
+        "AGENTS.md": "## Centro — x\nSegundo Cerebro\n",
         "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
         "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
       },
@@ -472,13 +440,32 @@
           "origin": "https://github.com/fixture/paridad-demo.git"
         }
       },
-      "id": "centro-en-bloque-html-oculto",
+      "id": "centro-con-guion-y-descripcion",
+      "reglas": [
+        "centro"
+      ],
+      "salida": 0
+    },
+    {
+      "archivos": {
+        ".gitignore": ".env\n.env.*\n!.env.example\n",
+        "AGENTS.md": "## Centro—x\nSegundo Cerebro\n",
+        "engram.json": "{\"project\":\"paridad-demo\",\"remote\":\"fixture/paridad-demo\"}\n",
+        "odd/tasks/_plantilla.md": "## Specs\n## Tasks\n## Log\n"
+      },
+      "git": {
+        "add": [],
+        "remotes": {
+          "origin": "https://github.com/fixture/paridad-demo.git"
+        }
+      },
+      "id": "centro-con-guion-pegado",
       "reglas": [
         "centro"
       ],
       "salida": 1
     }
   ],
-  "sha256": "aa0cadc385d0a4f64481f017193defd795ce42d5162ce597680d67eed325b3ac",
+  "sha256": "77f9917908c3bf52d86f18ed4306c884bc03956de562c9ab9005a7b9eaa99e13",
   "version": 1
 }

@@ -1,5 +1,5 @@
-# Parity fixture v1 SHA-256: aa0cadc385d0a4f64481f017193defd795ce42d5162ce597680d67eed325b3ac
-# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: 9802a9c52c0479e0ad6a71ec78b9b1e8aa0c541fd991a13a866d5d003ab4e55a
+# Parity fixture v1 SHA-256: 77f9917908c3bf52d86f18ed4306c884bc03956de562c9ab9005a7b9eaa99e13
+# Vendored from _meta/canon/esqueleto-repo/verificar.py; canon SHA-256: aef10f73f01a5582a2a4735014356d74503e70e58b25e2895641287fe732ff1f
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
@@ -12,6 +12,7 @@ FALLA: indice-git means Git could not list the tracked files to check for secret
 Tracked secret names are exempt only when their final suffix is .example or .template (case-insensitive).
 The checked folder must be the top level of its Git work tree; remotes must be network URLs with owner/repo.
 An exemption applies only to an explicit --remote or an exact GitHub origin (host github.com, https or ssh).
+The Centro heading follows the strict format contract documented in estado_centro (not a renderer).
 AGENTS.md must decode as UTF-8; the registry rejects any fecha that is not a real YYYY-MM-DD date.
 Diagnostics always use fixed rule wording and item counts, not input paths or text.
 Tracked files are identified by the first 12 hex digits of SHA-256 of their repo-relative path.
@@ -139,148 +140,41 @@ def parsear_url(url):
 
 
 
-def _apertura_de_comentario(linea, desde):
-    """Index of the next unescaped '<!--' outside inline code spans, or -1.
-
-    CommonMark 0.31: a backslash before ASCII punctuation escapes it (§2.4), so '\\<!--' is
-    text and '\\\\<!--' is an escaped backslash plus a real opener; a code span is a backtick
-    run closed by a run of equal length, an unmatched run is literal (§6.1).
-    """
-    i = desde
-    while i < len(linea):
-        c = linea[i]
-        if c == "\\" and i + 1 < len(linea) and linea[i + 1] in PUNTUACION_ASCII:
-            i += 2
-        elif c == "`":
-            j = i
-            while j < len(linea) and linea[j] == "`":
-                j += 1
-            n = j - i
-            k = j
-            while k < len(linea):
-                if linea[k] == "`":
-                    m = k
-                    while m < len(linea) and linea[m] == "`":
-                        m += 1
-                    if m - k == n:
-                        break
-                    k = m
-                else:
-                    k += 1
-            i = (k + n) if k < len(linea) else j  # An unmatched run is literal text.
-        elif linea.startswith("<!--", i):
-            return i
-        else:
-            i += 1
-    return -1
+CENTRO_EXACTO = re.compile(r"## Centro(?: +— +[^<]*?)? *")
+MARCA_DE_LISTA = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
+CERCA = re.compile(r"(`{3,}|~{3,})(.*)$")
 
 
-PUNTUACION_ASCII = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+def estado_centro(texto):
+    """Strict format check of the '## Centro' heading: "ok", "ausente" or "comentario".
 
-
-def _fin_de_comentario(linea, ini):
-    """Index just past the '-->' that closes the comment opened at `ini`, or -1 (CommonMark 0.31: '<!-->' and '<!--->' are complete)."""
-    fin = linea.find("-->", ini + 2)
-    return fin + 3 if fin >= 0 else -1
-
-
-def _comentario_sin_cerrar(linea, desde):
-    """True when, scanning `linea` from `desde`, an inline comment opens and is not closed on this line."""
-    while True:
-        ini = _apertura_de_comentario(linea, desde)
-        if ini < 0:
-            return False
-        desde = _fin_de_comentario(linea, ini)
-        if desde < 0:
-            return True
-
-
-def _sin_comentarios_completos(texto):
-    """Heading text without its complete inline comments; an unterminated '<!--' stays literal text."""
-    desde = 0
-    while True:
-        ini = _apertura_de_comentario(texto, desde)
-        fin = _fin_de_comentario(texto, ini) if ini >= 0 else -1
-        if fin < 0:
-            return texto.strip()
-        texto, desde = texto[:ini] + " " + texto[fin:], ini
-
-
-def _interrumpe_parrafo(linea):
-    """True when `linea` ends the open paragraph (CommonMark 0.31): blank (§4.9), ATX heading (§4.2),
-    fence opening (§4.5) or HTML block type 2 (§4.6). An indented line only continues it (§4.4)."""
-    if not linea.strip():
-        return True
-    if re.match(r"^ {0,3}#{1,6}(?:[ \t]|$)", linea) or re.match(r"^ {0,3}<!--", linea):
-        return True
-    marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
-    return bool(marca) and not (marca[1][0] == "`" and "`" in marca[2])
-
-
-def encabezado_centro(texto):
-    """True when a real '## Centro' heading exists outside code blocks and HTML comments.
-
-    Order of recognition per line (CommonMark 0.31):
-    1. Inside a fence: only a closing fence matters (§4.5); nothing else is recognized.
-    2. Inside a comment: look for '-->'. Nothing in that line is a fence or a heading.
-    3. §4.4 indented code: 4+ columns of indent when not continuing a paragraph.
-    4. §4.5 fence opening: 0-3 spaces, >=3 of '`' or '~'. The info string is literal text, so
-       '<!--' inside it is not a comment; a backtick fence's info string has no backtick.
-    5. §4.2 ATX heading: level 2 whose text starts with 'Centro'. Complete trailing comments
-       are removed before matching; an unterminated '<!--' is literal heading text.
-    6. §4.6 type 2 HTML block: a line that starts (0-3 spaces) with '<!--'. It ends at the first
-       line holding '-->' and the whole line belongs to the block; it can interrupt a paragraph
-       and the next line is not a paragraph continuation.
-    7. §6.6 inline comment inside a paragraph line: '<!--' opens it unless escaped (§2.4) or
-       inside an inline code span (§6.1); it ends at '-->', possibly lines later, and the paragraph
-       continues after it. It only spans lines of the same paragraph: a blank line, an ATX
-       heading, a fence or an HTML block start ends the paragraph and the comment with it (§6.6).
+    This is a FORMAT CONTRACT, not a Markdown renderer: it never emulates CommonMark and fails
+    closed (anything doubtful is rejected). AGENTS.md passes only when:
+    (a) some line is exactly '## Centro', optionally followed by ' — <description>' (spaces, an
+        em dash, spaces, text without '<') and trailing spaces, starting at column 0 (no
+        indentation, no tab, no other trailing text such as '## Centro x' or '## Centro<!-- -->x');
+    (b) that line is not inside a fenced block. A fence line is one whose stripped form, after an
+        optional list marker ('-', '*', '+', '1.', '1)'), starts with ``` or ~~~ at any
+        indentation. A fence closes only on a line of just the same character, at least as long
+        as the opener (an info string such as '```js' never closes); an unclosed fence runs to
+        the end of the file;
+    (c) no '<!--' appears anywhere before that line (code, escapes and fences included).
+    The first line meeting (a) and (b) decides: (c) then gives "ok" or "comentario"; with no such
+    line the result is "ausente".
     """
     cerca = ""
-    comentario = ""  # "" | "bloque" | "linea"
-    parrafo = False
+    previo = []
     for linea in texto.splitlines():
+        marca = CERCA.match(MARCA_DE_LISTA.sub("", linea.strip(), count=1))
         if cerca:
-            marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
             if marca and marca[1][0] == cerca[0] and len(marca[1]) >= len(cerca) and not marca[2].strip():
-                cerca, parrafo = "", False
-            continue
-        if comentario == "linea" and _interrumpe_parrafo(linea):
-            comentario, parrafo = "", False  # §6.6: el comentario en línea muere con su párrafo.
-        if comentario:
-            fin = linea.find("-->")
-            if fin < 0:
-                continue
-            if comentario == "bloque":
-                comentario, parrafo = "", False
-            else:
-                comentario = "linea" if _comentario_sin_cerrar(linea, fin + 3) else ""
-            continue
-        sangria = len(linea.expandtabs(4)) - len(linea.expandtabs(4).lstrip(" "))
-        if sangria >= 4 and not parrafo:
-            continue  # Indented code block (§4.4).
-        marca = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", linea)
-        if marca and marca[1][0] == "`" and "`" in marca[2]:
-            marca = None  # A backtick fence cannot carry a backtick in its info string.
-        if marca:
-            cerca, parrafo = marca[1], False
-            continue
-        atx = re.match(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", linea)
-        if atx:
-            parrafo = False
-            if len(atx[1]) == 2 and re.match(r"Centro(\s|$|[—:-])", _sin_comentarios_completos(atx[2] or "")):
-                return True
-            continue
-        bloque = re.match(r"^ {0,3}<!--", linea)
-        if bloque:
-            parrafo = False
-            if _fin_de_comentario(linea, bloque.end() - 4) < 0:
-                comentario = "bloque"
-            continue
-        parrafo = bool(linea.strip())
-        if parrafo and _comentario_sin_cerrar(linea, 0):
-            comentario = "linea"
-    return False
+                cerca = ""
+        elif marca:
+            cerca = marca[1]
+        elif CENTRO_EXACTO.fullmatch(linea):
+            return "comentario" if any("<!--" in anterior for anterior in previo) else "ok"
+        previo.append(linea)
+    return "ausente"
 
 
 def fecha_valida(valor):
@@ -335,8 +229,12 @@ def revisar(repo, esperado, reglas_exentas, engram, error_engram):
         else:
             if len(texto.splitlines()) > TOPE_FILAS or len(datos) > TOPE_BYTES:
                 fallas.append(falla("AGENTS.md supera el tope"))
-            if "centro" not in reglas_exentas and (not encabezado_centro(texto) or "Segundo Cerebro" not in texto):
-                fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
+            if "centro" not in reglas_exentas:
+                centro = estado_centro(texto)
+                if centro == "comentario":
+                    fallas.append(falla("AGENTS.md sin la sección '## Centro' válida: usa `## Centro` sin comentarios HTML antes"))
+                elif centro != "ok" or "Segundo Cerebro" not in texto:
+                    fallas.append(falla("AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro"))
     if error_engram:
         fallas.append(error_engram)
     elif "engram" not in reglas_exentas:
@@ -545,77 +443,65 @@ def self_test():
             self.git("remote", "add", "local", os.fsdecode(b"/tmp/\xff-remoto"))
             self.salida(0, self.ok)
 
-        def test_comentario_en_codigo_en_linea_no_oculta_centro(self):
-            self.engram("upstream/demo")
-            (self.repo / "AGENTS.md").write_text("Usa `<!--` aqui\n## Centro\nSegundo Cerebro\n", encoding="utf-8")
-            self.salida(0, self.ok)
-            (self.repo / "AGENTS.md").write_text("Usa ``<!-- x`` aqui\n## Centro\nSegundo Cerebro\n", encoding="utf-8")
-            self.salida(0, self.ok)
-            (self.repo / "AGENTS.md").write_text("<!-- real\n## Centro\n-->\nSegundo Cerebro\n", encoding="utf-8")
-            self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
-
-        # Tabla CommonMark (texto, ¿el «## Centro» cuenta?). §2.4 escapes, §4.4 código indentado,
-        # §4.5 cercas, §6.1 código en línea, §4.6/§6.6 comentarios HTML.
-        # Un comentario en línea (§6.6) nunca oculta un encabezado ATX (§4.2 lo interrumpe); solo un
-        # bloque HTML tipo 2 (§4.6, línea que empieza con «<!--») oculta lo que sigue hasta «-->».
-        CASOS_COMMONMARK = (
-            ("escapado", "\\<!--\n## Centro\n", True),
-            ("barra-escapada-y-apertura", "\\\\<!--\n## Centro\n-->\n", True),
-            ("codigo-en-linea", "`<!--`\n## Centro\n", True),
-            ("backtick-sin-par", "`<!--\n## Centro\n-->\n", True),
-            ("backtick-escapado", "\\`<!--\n## Centro\n-->\n", True),
-            ("codigo-indentado-no-abre", "    <!--\n## Centro\n", True),
-            ("indentado-tras-parrafo-abre", "texto\n    <!--\n## Centro\n-->\n", True),
-            ("encabezado-indentado-es-codigo", "    ## Centro\n", False),
-            ("encabezado-con-tres-espacios", "   ## Centro\n", True),
-            ("cierre-con-info-no-cierra", "```\n## Centro\n```js\n## Centro\n", False),
-            ("cerca-con-info", "```js\n## Centro\n```\n", False),
-            ("cerca-backtick-con-backtick-en-info", "``` `x`\n## Centro\n", True),
-            ("comentario-multilinea", "<!-- a\n\nb\n## Centro\n-->\n", False),
-            ("encabezado-tras-cierre", "<!-- a\nb -->\n## Centro\n", True),
-            ("sin-espacio-no-es-encabezado", "##Centro\n", False),
-            # Defectos del juez B (T16/S4).
-            ("encabezado-con-comentario-final", "## Centro <!-- nota -->\n", True),
-            ("cerca-con-comentario-en-info", "```markdown <!-- nota -->\n## Centro\n```\n", False),
-            ("indentado-tras-cierre-de-bloque-es-codigo", "<!-- a\n-->\n    <!--\n## Centro\n", True),
-            # Combinaciones adversariales (referencia CommonMark 0.31).
-            ("cerca-tilde-con-apertura-en-info", "~~~ <!-- x\n## Centro\n~~~\n", False),
-            ("backtick-en-info-con-apertura-en-codigo", "``` `<!--`\n## Centro\n", True),
-            ("comentario-pegado-al-texto-del-encabezado", "## Centro<!-- nota -->\n", True),
-            ("comentario-sin-cerrar-en-encabezado-es-texto", "## Centro <!-- nota\n", True),
-            ("bloque-html-termina-en-su-linea", "<!-- a --> <!-- b\n## Centro\n-->\n", True),
-            ("codigo-en-linea-con-backticks-anidados", "`` ` `` <!--\n## Centro\n-->\n", True),
-            ("backtick-escapado-y-sin-par", "\\`a`<!--\n## Centro\n-->\n", True),
-            ("encabezado-indentado-tras-bloque-html", "<!-- a -->\n    ## Centro\n", False),
-            ("apertura-dentro-de-cerca", "```\n<!--\n```\n## Centro\n", True),
-            ("cerca-tilde-mas-corta-no-cierra", "~~~~\n~~~\n## Centro\n~~~~\n", False),
-            ("cerca-dentro-de-comentario-no-es-cerca", "<!-- a\n```\n-->\n## Centro\n", True),
-            ("encabezado-tras-cierre-en-la-misma-linea", "<!--\n## Centro\n--> ## Centro\n", False),
-            ("bloque-html-interrumpe-parrafo", "texto\n<!-- a\n## Centro\n-->\n", False),
-            ("indentado-tras-linea-en-blanco-es-codigo", "<!-- a -->\n\n    <!--\n## Centro\n", True),
-            ("cierre-de-cerca-con-espacios-finales", "```\nx\n``` \n## Centro\n", True),
-            ("encabezado-de-tercer-nivel-con-comentario", "### Centro <!-- x -->\n", False),
-            ("cierre-con-guion-espaciado-no-cierra", "<!-- a -- >\n## Centro\n-->\n", False),
-            # §4.2/§6.6 vs §4.6: el comentario en línea no cruza un encabezado; el bloque HTML sí.
-            ("comentario-en-linea-no-cruza-encabezado", "x <!-- a\n## Centro\n--> y\n", True),
-            ("bloque-html-oculta-encabezado", "<!-- a\n## Centro\n-->\n", False),
-            ("comentario-en-linea-cruza-lineas-del-parrafo", "x <!-- a\nb\n--> y\n## Centro\n", True),
-            ("comentario-en-linea-muere-en-linea-en-blanco", "x <!-- a\n\n## Centro\n-->\n", True),
-            ("cerca-interrumpe-comentario-en-linea", "x <!-- a\n```\nx\n```\n## Centro\n", True),
-            ("indentado-continua-el-parrafo-del-comentario", "x <!-- a\n    ## Centro\n--> y\n", False),
-            ("bloque-html-interrumpe-comentario-en-linea", "x <!-- a\n<!-- b\n## Centro\n-->\n", False),
+        # Regla de formato ESTRICTA (no es un renderizador de CommonMark): (nombre, texto, resultado).
+        # «ok»: pasa; «ausente»: ninguna línea válida; «comentario»: línea válida pero hay «<!--» antes.
+        CASOS_ESTRICTOS = (
+            ("exacto", "## Centro\n", "ok"),
+            ("espacios-finales", "## Centro   \n", "ok"),
+            ("tras-otras-secciones", "# Demo\n\n## Centro\n", "ok"),
+            ("tras-cerca-cerrada", "```\nx\n```\n## Centro\n", "ok"),
+            ("tras-cerca-tilde-cerrada", "~~~~\nx\n~~~~~\n## Centro\n", "ok"),
+            ("comentario-despues", "## Centro\nSegundo Cerebro\n<!-- nota -->\n", "ok"),
+            ("primero-en-cerca-luego-real", "```md\n## Centro\n```\n## Centro\n", "ok"),
+            # Casos de los jueces (T16/S4, ronda 4 sobre tubemaster #4).
+            ("cerca-dentro-de-lista", "- ```md\n  ## Centro\n  ````\n", "ausente"),
+            ("comentario-pegado-al-texto", "## Centro<!-- nota -->américa\n", "ausente"),
+            ("cerca-de-lista-con-centro-en-columna-0", "- ```md\n## Centro\n  ```\n", "ausente"),
+            ("cerca-numerada-de-lista", "1. ~~~\n## Centro\n", "ausente"),
+            ("texto-final", "## Centro x\n", "ausente"),
+            ("guion-final", "## Centro — fuente\n", "ok"),
+            ("guion-con-comentario", "## Centro — fuente <!-- x -->\n", "ausente"),
+            ("guion-pegado", "## Centro—fuente\n", "ausente"),
+            ("dentro-de-cerca", "```md\n## Centro\n```\n", "ausente"),
+            ("dentro-de-cerca-tilde", "~~~\n## Centro\n~~~\n", "ausente"),
+            ("cerca-sin-cerrar", "```\n## Centro\n", "ausente"),
+            ("cierre-mas-corto-no-cierra", "````\n```\n## Centro\n````\n", "ausente"),
+            ("cierre-de-otro-caracter-no-cierra", "```\n~~~\n## Centro\n```\n", "ausente"),
+            ("cierre-con-info-no-cierra", "```\n```js\n## Centro\n", "ausente"),
+            ("indentado-un-espacio", " ## Centro\n", "ausente"),
+            ("indentado-cuatro-espacios", "    ## Centro\n", "ausente"),
+            ("tercer-nivel", "### Centro\n", "ausente"),
+            ("sin-espacio", "##Centro\n", "ausente"),
+            ("tabulador-final", "## Centro\t\n", "ausente"),
+            ("minuscula", "## centro\n", "ausente"),
+            ("sin-encabezado", "Segundo Cerebro\n", "ausente"),
+            ("comentario-antes", "<!-- nota -->\n## Centro\n", "comentario"),
+            ("comentario-sin-cerrar-antes", "<!-- nota\n## Centro\n", "comentario"),
+            ("comentario-multilinea-antes", "<!-- a\n\nb\n## Centro\n-->\n", "comentario"),
+            ("comentario-en-linea-antes", "x <!-- a --> y\n## Centro\n", "comentario"),
+            ("comentario-en-codigo-antes", "`<!--`\n## Centro\n", "comentario"),
+            ("comentario-escapado-antes", "\\<!--\n## Centro\n", "comentario"),
+            ("comentario-dentro-de-cerca-antes", "```\n<!--\n```\n## Centro\n", "comentario"),
         )
 
-        def test_tabla_commonmark_de_comentarios_cercas_y_encabezados(self):
+        def test_regla_estricta_del_encabezado_centro(self):
             self.engram("upstream/demo")
             sin_centro = "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1"
-            for nombre, texto, cuenta in self.CASOS_COMMONMARK:
+            sin_comentario = ("FALLA: AGENTS.md sin la sección '## Centro' válida: "
+                              "usa `## Centro` sin comentarios HTML antes; cantidad=1")
+            esperado = {"ok": (0, self.ok), "ausente": (1, sin_centro), "comentario": (1, sin_comentario)}
+            agents = self.repo / "AGENTS.md"
+            for nombre, texto, veredicto in self.CASOS_ESTRICTOS:
                 with self.subTest(nombre):
-                    (self.repo / "AGENTS.md").write_text(texto + "Segundo Cerebro\n", encoding="utf-8")
-                    if cuenta:
-                        self.salida(0, self.ok)
-                    else:
-                        self.salida(1, sin_centro)
+                    completo = texto + "Segundo Cerebro\n"
+                    agents.write_text(completo, encoding="utf-8")
+                    self.salida(*esperado[veredicto])
+                    self.assertEqual(agents.read_text(encoding="utf-8"), completo)
+
+        def test_la_regla_estricta_sigue_exigiendo_segundo_cerebro(self):
+            self.engram("upstream/demo")
+            (self.repo / "AGENTS.md").write_text("## Centro\n", encoding="utf-8")
+            self.salida(1, "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1")
 
         def test_origin_sigue_funcionando(self):
             self.engram("upstream/demo")
@@ -773,14 +659,14 @@ def self_test():
                         self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr, marca.exists()),
                                          (2, "", f"ERROR ID inválido: sha256={huella}\n", False))
 
-        def test_paridad_acepta_los_25_ids(self):
+        def test_paridad_acepta_los_24_ids(self):
             verificador = Path(__file__).resolve()
             runner = verificador.with_name("paridad") / "ejecutar.py"
             resultado = subprocess.run([sys.executable, "-B", str(runner), str(verificador), "--lang", "py"],
                                        capture_output=True, text=True)
             self.assertEqual((resultado.returncode, resultado.stdout, resultado.stderr),
                              (0, "AVISO: sin verificar.py adyacente; se usa el hash del canon registrado en casos.json\n"
-                                 "Paridad: 25/25 casos\n", ""))
+                                 "Paridad: 24/24 casos\n", ""))
 
         def test_indice_git_corrupto(self):
             self.engram("upstream/demo")
