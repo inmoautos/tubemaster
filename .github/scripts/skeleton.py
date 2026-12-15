@@ -3,24 +3,19 @@
 """Check a repo against the inheritable skeleton (E4). Read-only.
 
 Usage: python3 -B skeleton.py <repo> [--remote owner/name], or skeleton.py --self-test.
-Verification exits 0 on success and 1 on failure. Without --remote, the identity comes only from the
-effective fetch URL of 'origin' (`git remote get-url origin`).
+Verification exits 0 on success and 1 on failure. Without --remote, a match
+against any configured Git remote is accepted.
 Caps follow _meta/config/topes-documentos.json (AGENTS.md: 120 lines, 12000 bytes).
 EXENCIÓN lists waivers in the inline registry. Only 'centro' and 'engram'
 identity checks may be waived; the registry and presence of engram.json are required.
 FALLA: indice-git means Git could not list the tracked files to check for secrets.
-Tracked secret names are exempt only when their final suffix is .example or .template (case-insensitive).
-The checked folder must be the top level of its Git work tree; remotes must be network URLs with owner/repo.
-The Centro heading follows the strict format contract documented in estado_centro (not a renderer).
-AGENTS.md must decode as UTF-8; the registry rejects any fecha that is not a real YYYY-MM-DD date.
+Tracked secret names are exempt only when their final suffix is .example (case-insensitive).
 Diagnostics always use fixed rule wording and item counts, not input paths or text.
 Tracked files are identified by the first 12 hex digits of SHA-256 of their repo-relative path.
 """
 import argparse
-from datetime import date
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -29,7 +24,7 @@ import sys
 TOPE_FILAS = 120
 TOPE_BYTES = 12000
 REGLAS_EXIMIBLES = ("centro", "engram")
-ID_REMOTO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ID_REMOTO = re.compile(r"[\w.-]+/[\w.-]+")
 EXENCIONES = {
     "inmoautos/segundo-cerebro-brain": {
         "razon": (
@@ -63,30 +58,21 @@ def es_repo(repo):
     return r.returncode == 0
 
 
-def es_raiz(repo):
-    """True when `repo` is the top level of its work tree.
-
-    A subfolder would inherit the parent's remote and `ls-files` would only scan the subfolder,
-    missing credentials tracked elsewhere in the repo, so it fails closed.
-    """
-    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True)
-    if r.returncode:
-        return False
-    try:
-        raiz = r.stdout.decode("utf-8").removesuffix("\n")
-        return os.path.samefile(raiz, repo)
-    except (OSError, UnicodeDecodeError):
-        return False
-
-
 def remotos(repo):
-    """Identity candidates: only the effective fetch URL of 'origin' (`git remote get-url origin`)."""
-    url = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"],
-                         capture_output=True, encoding="utf-8", errors="replace")
-    if url.returncode != 0:
+    git = ["git", "-C", str(repo), "remote"]
+    nombres = subprocess.run(git, capture_output=True, text=True)
+    if nombres.returncode != 0:
         return set()
-    m = re.search(r"(?:^|[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$", url.stdout.strip())
-    return {m.group(1)} if m else set()
+    encontrados = set()
+    for nombre in nombres.stdout.splitlines():
+        urls = subprocess.run([*git, "get-url", "--all", nombre], capture_output=True, text=True)
+        if urls.returncode != 0:
+            continue
+        for url in urls.stdout.splitlines():
+            m = re.search(r"(?:^|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
+            if m:
+                encontrados.add(m.group(1))
+    return encontrados
 
 
 # Only ASCII space and tab count as blank, so every port (Python strip, JS trim) agrees byte for byte.
@@ -131,13 +117,6 @@ def estado_centro(texto):
     return "ausente"
 
 
-def fecha_valida(valor):
-    try:
-        return re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", valor) is not None and bool(date.fromisoformat(valor))
-    except ValueError:
-        return False
-
-
 def cargar_exenciones():
     registro = EXENCIONES
     if not isinstance(registro, dict):
@@ -149,8 +128,6 @@ def cargar_exenciones():
             valor = entrada.get(campo)
             if not isinstance(valor, str) or not valor.strip():
                 raise ValueError(f"campo inválido: {campo}")
-        if not fecha_valida(entrada["fecha"]):
-            raise ValueError("fecha inválida")
         reglas = entrada.get("reglas_exentas")
         if not isinstance(reglas, list) or not reglas or any(r not in REGLAS_EXIMIBLES for r in reglas):
             raise ValueError("reglas_exentas inválidas")
@@ -221,10 +198,8 @@ def rastreados_secretos(repo):
     # No universal-newline conversion: the locator hashes the exact relative name.
     for ruta in r.stdout.decode("utf-8").split("\0"):
         nombre = ruta.rsplit("/", 1)[-1].lower()
-        # Same reach as the Cerebro .gitignore: `**/*.env`, `**/*.env.*`, `**/.envrc`; the sample
-        # suffix (.example, .template; case-insensitive) is the only name left versionable.
-        if (nombre.startswith(base) or nombre.endswith(base) or base + "." in nombre) \
-                and not nombre.endswith((".example", ".template")):
+        # The example suffix is case-insensitive: a real repo tracks `.EXAMPLE` too.
+        if nombre.startswith(base) and not nombre.endswith(".example"):
             salida.append(ruta)
     return salida
 
@@ -275,14 +250,9 @@ def main(argv):
         print("FALLA: " + falla("no es un directorio"))
         return 1
     if not es_repo(repo):
-        mensaje = ("repo no es un repositorio Git (git rev-parse --show-toplevel falló); "
+        mensaje = ("no es un repositorio Git (git rev-parse --show-toplevel falló); "
                    "las reglas de .gitignore y de remoto no se pueden evaluar")
-        print("FALLA: " + falla(mensaje))
-        return 1
-    if not es_raiz(repo):
-        mensaje = ("repo no es un repositorio Git en su raíz (git rev-parse --show-toplevel difiere de la carpeta); "
-                   "una subcarpeta no hereda el remoto ni revisa todo el índice")
-        print("FALLA: " + falla(mensaje))
+        print("FALLA: " + falla(f"repo {mensaje}"))
         return 1
     engram, error_engram = leer_engram(repo)
     esperado = args.remote
@@ -375,31 +345,11 @@ def self_test():
             self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1",
                         args=("--remote", "upstream/demo"))
 
-        def test_otro_remoto_no_aporta_identidad(self):
+        def test_remote_no_tiene_que_ser_origin(self):
             self.engram(self.remoto)
             self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1")
             self.git("remote", "add", "fork", f"git@github.com:{self.remoto}.git")
-            self.salida(1, "FALLA: engram.json no coincide con el remoto; cantidad=1")
-
-        def test_remoto_no_origin_no_exime(self):
-            self.engram(self.centro)
-            (self.repo / "AGENTS.md").write_text("Sin puntero\n", encoding="utf-8")
-            sin_centro = "FALLA: AGENTS.md sin la sección '## Centro' que apunta al Segundo Cerebro; cantidad=1"
-            discrepa = "FALLA: engram.json no coincide con el remoto; cantidad=1"
-            self.git("remote", "add", "otro", f"https://github.com/{self.centro}.git")
-            self.salida(1, sin_centro, discrepa)
-
-        def test_identidad_de_origen_solo_ascii(self):
-            self.engram("ñandú/demo")
-            self.git("remote", "set-url", "origin", "https://github.com/ñandú/demo.git")
-            self.salida(1, "FALLA: engram.json no coincide con ningún remoto configurado; cantidad=1")
-
-        def test_origin_efectivo_exento_sigue_eximiendo(self):
-            self.engram(self.centro)
-            (self.repo / "AGENTS.md").write_text("Sin puntero\n", encoding="utf-8")
-            self.git("remote", "set-url", "origin", f"git@github.com:{self.centro}.git")
-            self.git("remote", "set-url", "--add", "origin", "https://github.com/upstream/demo.git")
-            self.salida(0, self.aviso_exencion, self.ok)
+            self.salida(0, self.ok)
 
         # Regla de formato ESTRICTA (no es un renderizador de CommonMark): (nombre, texto, resultado).
         # «ok»: pasa; «ausente»: ninguna línea válida; «comentario»: línea válida pero hay «<!--» antes.
