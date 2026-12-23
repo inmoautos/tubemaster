@@ -49,11 +49,9 @@ TubeMaster uses Google OAuth, YouTube Data API v3, and YouTube Analytics API v2.
    - `email`
    - `profile`
    - `https://www.googleapis.com/auth/youtube.readonly`
-   - `https://www.googleapis.com/auth/youtube`
-   - `https://www.googleapis.com/auth/youtube.force-ssl`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
 
-> These are the default scopes requested by the app (`src/lib/auth.ts`). Existing users must re-authenticate after this scope is added; updating the consent screen alone does not upgrade their grants.
+> These are the default scopes requested by the app (`src/lib/auth.ts`): **read-only**, so TubeMaster cannot modify your channel. Write features (upload, scheduling, metadata and playlist edits) need an explicit opt-in: set `TUBEMASTER_WRITE_SCOPES=1` (default off) and also add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, then re-authenticate. Existing users must re-authenticate after this scope is added; updating the consent screen alone does not upgrade their grants.
 
 ### 1.4 Create OAuth client credentials
 
@@ -171,7 +169,7 @@ When `--dryRun` is present, TubeMaster returns the proposed metadata without cal
 ## Common setup pitfalls
 
 - **OAuth redirect mismatch** → verify the Web UI callback is exactly `http://localhost:3102/api/auth/callback/google`, the CLI callback is exactly `http://127.0.0.1:8787`, and `.env.local` uses `NEXTAUTH_URL=http://localhost:3102`.
-- **Scope-related errors** (`AUTH_SCOPE_INSUFFICIENT`) → for core workflows, check the default YouTube scopes (`youtube.readonly`, `youtube`, `youtube.force-ssl`) and re-authenticate. For the optional analytics summary API, the authenticated grant must also include `https://www.googleapis.com/auth/yt-analytics.readonly`; add it to the authorization request and re-authenticate existing users.
+- **Scope-related errors** (`AUTH_SCOPE_INSUFFICIENT`) → for core workflows, the default scopes are read-only (`youtube.readonly`, `yt-analytics.readonly`); write operations return this error until you set `TUBEMASTER_WRITE_SCOPES=1` and re-authenticate. For the optional analytics summary API, the authenticated grant must also include `https://www.googleapis.com/auth/yt-analytics.readonly`; add it to the authorization request and re-authenticate existing users.
 - **No active auth context** (`AUTH_USER_NOT_FOUND`) → run `auth login` and retry.
 - **Write guardrail failures** (`WRITE_CHANNEL_*`) → set/select expected channel and ensure OAuth account matches it.
 

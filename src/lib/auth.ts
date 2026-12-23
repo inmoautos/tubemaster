@@ -13,13 +13,30 @@ export const YOUTUBE_ANALYTICS_READ_SCOPE =
   "https://www.googleapis.com/auth/yt-analytics.readonly";
 
 export const GOOGLE_AUTH_BASE_SCOPES = ["openid", "email", "profile"] as const;
-export const YOUTUBE_SCOPES = [
+export const YOUTUBE_READ_ONLY_SCOPES = [
   ...GOOGLE_AUTH_BASE_SCOPES,
   YOUTUBE_READ_SCOPE,
-  YOUTUBE_WRITE_SCOPE,
-  YOUTUBE_FORCE_SSL_SCOPE,
   YOUTUBE_ANALYTICS_READ_SCOPE,
 ] as const;
+
+export const YOUTUBE_WRITE_OPT_IN_SCOPES = [
+  YOUTUBE_WRITE_SCOPE,
+  YOUTUBE_FORCE_SSL_SCOPE,
+] as const;
+
+/**
+ * Read-only by default. Write scopes (youtube, youtube.force-ssl) are only
+ * requested when TUBEMASTER_WRITE_SCOPES=1 is set explicitly.
+ */
+export function resolveYoutubeScopes(
+  env: Record<string, string | undefined> = process.env,
+): readonly string[] {
+  return env.TUBEMASTER_WRITE_SCOPES === "1"
+    ? [...YOUTUBE_READ_ONLY_SCOPES, ...YOUTUBE_WRITE_OPT_IN_SCOPES]
+    : [...YOUTUBE_READ_ONLY_SCOPES];
+}
+
+export const YOUTUBE_SCOPES: readonly string[] = resolveYoutubeScopes();
 
 export const YOUTUBE_SCOPES_STRING = YOUTUBE_SCOPES.join(" ");
 

@@ -69,3 +69,27 @@ test("rejects non-video inputs without running a command", async () => {
   const provider = createYtDlpTranscriptProvider({ run: async () => { throw new Error("must not run"); } });
   assert.deepEqual(await provider.getTranscript({ videoId: "https://example.com" }), { status: "unavailable", reason: "no-captions" });
 });
+
+const noSubsStdout = "[youtube] abcdefghijk: Downloading webpage\n[info] There are no subtitles for the requested languages\n";
+const realVtt = "WEBVTT\nKind: captions\nLanguage: es\n\n00:00:01.000 --> 00:00:03.090 align:start position:0%\n \nEstás<00:00:01.400><c> pensando</c><00:00:01.900><c> en</c><00:00:02.000><c> vender</c>\n\n00:00:03.090 --> 00:00:03.100 align:start position:0%\nEstás pensando en vender\n \n";
+
+test("Spanish-only video: exit 0 without files for en falls through to es auto captions (original language)", async () => {
+  const requested: string[] = [];
+  const provider = createYtDlpTranscriptProvider({ run: async (args) => {
+    const langs = args[args.indexOf("--sub-langs") + 1];
+    requested.push(`${args.includes("--write-auto-subs") ? "auto" : "manual"}:${langs}`);
+    if (langs === "es-orig" && args.includes("--write-auto-subs")) {
+      const output = args[args.indexOf("--output") + 1];
+      await writeFile(`${output}.es-orig.vtt`, realVtt);
+      return { exitCode: 0, stdout: "[info] Writing video subtitles\n", stderr: "" };
+    }
+    return { exitCode: 0, stdout: noSubsStdout, stderr: "" };
+  } });
+  assert.deepEqual(await provider.getTranscript({ videoId }), { status: "available", text: "Estás pensando en vender", language: "es" });
+  assert.ok(requested.includes("auto:es-orig"));
+});
+
+test("exit 0 reporting no subtitles for every language is no-captions, not malformed output", async () => {
+  const provider = createYtDlpTranscriptProvider({ run: async () => ({ exitCode: 0, stdout: noSubsStdout, stderr: "" }) });
+  assert.deepEqual(await provider.getTranscript({ videoId }), { status: "unavailable", reason: "no-captions" });
+});

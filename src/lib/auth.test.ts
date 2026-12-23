@@ -5,6 +5,7 @@ import {
   YOUTUBE_ANALYTICS_READ_SCOPE,
   YOUTUBE_FORCE_SSL_SCOPE,
   YOUTUBE_SCOPES,
+  resolveYoutubeScopes,
 } from "./auth";
 
 test("YOUTUBE_ANALYTICS_READ_SCOPE equals the analytics readonly scope", () => {
@@ -21,11 +22,41 @@ test("YOUTUBE_SCOPES includes the analytics readonly scope", () => {
     ),
     true,
   );
-  assert.equal(YOUTUBE_SCOPES.length, 7);
+  assert.equal(YOUTUBE_SCOPES.length, 5);
 });
 
-test("default YouTube scopes include youtube.force-ssl", () => {
-  assert.equal(YOUTUBE_SCOPES.includes(YOUTUBE_FORCE_SSL_SCOPE), true);
+const READ_ONLY = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
+];
+const WRITE = [
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/youtube.upload",
+];
+
+test("default YouTube scopes are read-only (no write scopes)", () => {
+  assert.deepEqual([...YOUTUBE_SCOPES].sort(), [...READ_ONLY].sort());
+  for (const w of WRITE) assert.equal((YOUTUBE_SCOPES as readonly string[]).includes(w), false);
+  assert.equal((YOUTUBE_SCOPES as readonly string[]).includes(YOUTUBE_FORCE_SSL_SCOPE), false);
+});
+
+test("resolveYoutubeScopes is read-only unless TUBEMASTER_WRITE_SCOPES=1", () => {
+  assert.deepEqual([...resolveYoutubeScopes({})].sort(), [...READ_ONLY].sort());
+  for (const v of ["0", "", "true", "yes"]) {
+    assert.deepEqual([...resolveYoutubeScopes({ TUBEMASTER_WRITE_SCOPES: v })].sort(), [...READ_ONLY].sort());
+  }
+});
+
+test("resolveYoutubeScopes adds youtube and youtube.force-ssl only with opt-in", () => {
+  const scopes = resolveYoutubeScopes({ TUBEMASTER_WRITE_SCOPES: "1" });
+  for (const s of READ_ONLY) assert.equal(scopes.includes(s), true);
+  assert.equal(scopes.includes("https://www.googleapis.com/auth/youtube"), true);
+  assert.equal(scopes.includes(YOUTUBE_FORCE_SSL_SCOPE), true);
+  assert.equal(scopes.length, 7);
 });
 
 test("buildGoogleLoopbackAuthUrl includes redirect_uri in generated URL", () => {
@@ -45,8 +76,8 @@ test("buildGoogleLoopbackAuthUrl includes redirect_uri in generated URL", () => 
   assert.equal(url.searchParams.get("state"), "test-state");
   assert.equal(url.searchParams.get("code_challenge"), "test-challenge");
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(
-    decodeURIComponent(url.searchParams.get("scope") ?? "").includes(YOUTUBE_FORCE_SSL_SCOPE),
-    true
-  );
+  const requested = (url.searchParams.get("scope") ?? "").split(" ");
+  assert.equal(requested.includes(YOUTUBE_FORCE_SSL_SCOPE), false);
+  assert.equal(requested.includes("https://www.googleapis.com/auth/youtube"), false);
+  assert.equal(requested.includes("https://www.googleapis.com/auth/youtube.readonly"), true);
 });

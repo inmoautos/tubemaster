@@ -59,7 +59,7 @@ function failure(errorCode: "timeout" | "process-error" | "non-zero-exit" | "mal
 
 export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
   const run = deps.run ?? runCommand(deps.command ?? "yt-dlp");
-  const languages = [...new Set((deps.languages ?? ["en"]).map((value) => value.trim()).filter(Boolean))];
+  const languages = [...new Set((deps.languages ?? ["en", "es"]).map((value) => value.trim()).filter(Boolean))];
   return {
     async getTranscript({ videoId }: { videoId: string }): Promise<TranscriptResult> {
       if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || languages.length === 0) {
@@ -67,36 +67,46 @@ export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
       }
       let absent = false;
       let malformed = false;
-      for (const language of languages) {
-        for (const automatic of [false, true]) {
-          let directory: string | undefined;
-          try {
-            directory = await mkdtemp(join(tmpdir(), "tubemaster-subs-"));
-            const result = await run([
-              "--skip-download", "--no-warnings", automatic ? "--write-auto-subs" : "--write-subs",
-              "--sub-langs", language, "--sub-format", "vtt/srt", "--output", join(directory, "subtitle"),
-              `https://www.youtube.com/watch?v=${videoId}`,
-            ], deps.timeoutMs ?? 15_000);
-            if (result.exitCode !== 0) {
-              absent ||= /no subtitles|subtitles? (are )?not available|requested format is not available/i.test(result.stderr);
-              continue;
-            }
-            let payload = result.stdout;
-            if (!normalizeCaptions(payload)) {
-              const files = (await readdir(directory)).filter((name) => /^subtitle(?:\..+)?\.(?:vtt|srt)$/i.test(name));
-              const selected = files.find((name) => name.endsWith(".vtt")) ?? files[0];
-              if (selected) payload = await readFile(join(directory, selected), "utf8");
-            }
-            const text = normalizeCaptions(payload);
-            if (text) return { status: "available", text, language };
-            malformed = true;
-          } catch (error) {
-            return failure(error instanceof Error && (error as Error & { code?: string }).code === "ETIMEDOUT" ? "timeout" : "process-error", true);
-          } finally {
-            if (directory) {
-              try { await rm(directory, { recursive: true, force: true }); }
-              catch { return failure("process-error", true); }
-            }
+      // Manual captions, then original-language auto captions (`xx-orig`), and only
+      // then plain auto captions, which for YouTube may be machine translations.
+      const attempts = [
+        ...languages.flatMap((language) => [
+          { language, automatic: false, code: language },
+          { language, automatic: true, code: `${language}-orig` },
+        ]),
+        ...languages.map((language) => ({ language, automatic: true, code: language })),
+      ];
+      for (const { language, automatic, code } of attempts) {
+        let directory: string | undefined;
+        try {
+          directory = await mkdtemp(join(tmpdir(), "tubemaster-subs-"));
+          const result = await run([
+            "--skip-download", "--no-warnings", automatic ? "--write-auto-subs" : "--write-subs",
+            "--sub-langs", code, "--sub-format", "vtt/srt", "--output", join(directory, "subtitle"),
+            `https://www.youtube.com/watch?v=${videoId}`,
+          ], deps.timeoutMs ?? 15_000);
+          if (result.exitCode !== 0) {
+            absent ||= /no subtitles|subtitles? (are )?not available|requested format is not available/i.test(result.stderr);
+            continue;
+          }
+          const none = /no subtitles (?:for the requested languages|available)|there are no subtitles/i;
+          let payload = result.stdout;
+          if (!normalizeCaptions(payload)) {
+            const files = (await readdir(directory)).filter((name) => /^subtitle(?:\..+)?\.(?:vtt|srt)$/i.test(name));
+            const selected = files.find((name) => name.endsWith(".vtt")) ?? files[0];
+            if (selected) payload = await readFile(join(directory, selected), "utf8");
+          }
+          const text = normalizeCaptions(payload);
+          if (text) return { status: "available", text, language };
+          // yt-dlp exits 0 and writes no file when the requested language does not exist.
+          if (none.test(result.stdout) || none.test(result.stderr)) absent = true;
+          else malformed = true;
+        } catch (error) {
+          return failure(error instanceof Error && (error as Error & { code?: string }).code === "ETIMEDOUT" ? "timeout" : "process-error", true);
+        } finally {
+          if (directory) {
+            try { await rm(directory, { recursive: true, force: true }); }
+            catch { return failure("process-error", true); }
           }
         }
       }
