@@ -19,6 +19,7 @@ See [interface details](./interfaces.md) for exact commands and boundaries. Audi
 
 - Node.js `>=20.9.0` (required by Next.js 16.4.2)
 - npm (bundled with Node.js)
+- `yt-dlp` on `PATH` ([install](https://github.com/yt-dlp/yt-dlp#installation)): with the read-only default scopes it is how transcripts are fetched (see [transcripts](transcripts.md))
 
 ## 1) Google Cloud Console setup
 
@@ -52,6 +53,8 @@ TubeMaster uses Google OAuth, YouTube Data API v3, and YouTube Analytics API v2.
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
 
 > These are the default scopes requested by the app (`src/lib/auth.ts`): **read-only**, so new logins cannot modify your channel. Write features (upload, scheduling, metadata and playlist edits) need an explicit opt-in: set `TUBEMASTER_WRITE_SCOPES=1` (default off; other values stay read-only and log a warning) and also add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, then re-authenticate.
+>
+> **Migrating from the old write scopes:** logging in again without revoking keeps the previous write grant at Google; only revoking TubeMaster (Google Account → Security → Third-party access) and logging in again makes the grant read-only. TubeMaster logs a one-time warning when stored credentials still carry write scopes while `TUBEMASTER_WRITE_SCOPES` is not `1`. The dashboard upload/schedule UI stays visible but those actions fail by default (`AUTH_SCOPE_INSUFFICIENT`).
 >
 > **Migration for existing users:** a token granted before this change keeps its write scopes, and TubeMaster does not downgrade it. To guarantee read-only access, revoke TubeMaster in your Google Account (Security → Third-party access) and log in again; the new grant only has the read-only scopes. A runtime guard that ignores stored write scopes is not implemented.
 

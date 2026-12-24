@@ -11,7 +11,31 @@ const SUBTITLE_FILE_PATTERN = /^subtitle(?:\..+)?\.(?:vtt|srt)$/i;
 
 type RunResult = { exitCode: number | null; stdout: string; stderr: string };
 type Runner = (args: string[], timeoutMs: number) => Promise<RunResult>;
-type Dependencies = { command?: string; languages?: string[]; timeoutMs?: number; run?: Runner };
+type Dependencies = {
+  command?: string;
+  languages?: string[];
+  timeoutMs?: number;
+  /** Overall budget for every yt-dlp run of one transcript request. */
+  totalTimeoutMs?: number;
+  now?: () => number;
+  run?: Runner;
+};
+
+export const DEFAULT_TOTAL_TIMEOUT_MS = 45_000;
+
+// yt-dlp matches --sub-langs entries with re.fullmatch. A bare "es" would miss
+// regional manual tracks, so a language also matches an uppercase region
+// (es-MX, en-GB) or a UN M.49 numeric region (es-419). Lowercase suffixes such as
+// en-es / es-en are machine translations and must not match; neither must -orig.
+const REGION = "(?:-[A-Z]{2}|-[0-9]{3})?";
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function manualLangPattern(language: string) { return `${escapeRegex(language)}${REGION}`; }
+export function originalLangPattern(language: string) { return `${escapeRegex(language)}${REGION}-orig`; }
+
+function languageOfFile(name: string, languages: string[]) {
+  const code = name.replace(/^subtitle\./i, "").replace(/\.(?:vtt|srt)$/i, "");
+  return languages.find((language) => new RegExp(`^${manualLangPattern(language)}(?:-orig)?$`).test(code));
+}
 
 function runCommand(command: string): Runner {
   return (args, timeoutMs) => new Promise((resolve, reject) => {
@@ -72,16 +96,20 @@ export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
       }
       let absent = false;
       let malformed = false;
-      // Order: manual captions for every language, then original-language auto
-      // captions (`xx-orig`) for every language, and only then plain auto captions
-      // (which YouTube may serve as machine translations). Worst case is
-      // 3 x languages runs (6 with the default en,es).
+      // Order: manual captions (all languages in one run, regional variants
+      // included), then original-language auto captions (`xx-orig`), and only then
+      // plain auto captions (which YouTube may serve as machine translations).
+      // Worst case is 3 runs, also bounded by one overall time budget.
       const attempts = [
-        ...languages.map((language) => ({ language, automatic: false, code: language })),
-        ...languages.map((language) => ({ language, automatic: true, code: `${language}-orig` })),
-        ...languages.map((language) => ({ language, automatic: true, code: language })),
+        { automatic: false, code: languages.map(manualLangPattern).join(",") },
+        { automatic: true, code: languages.map(originalLangPattern).join(",") },
+        { automatic: true, code: languages.map(escapeRegex).join(",") },
       ];
-      for (const { language, automatic, code } of attempts) {
+      const now = deps.now ?? Date.now;
+      const deadline = now() + (deps.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS);
+      for (const { automatic, code } of attempts) {
+        const remaining = deadline - now();
+        if (remaining <= 0) return failure("timeout", true);
         let directory: string | undefined;
         try {
           directory = await mkdtemp(join(tmpdir(), "tubemaster-subs-"));
@@ -89,18 +117,23 @@ export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
             "--skip-download", "--no-warnings", automatic ? "--write-auto-subs" : "--write-subs",
             "--sub-langs", code, "--sub-format", "vtt/srt", "--output", join(directory, "subtitle"),
             `https://www.youtube.com/watch?v=${videoId}`,
-          ], deps.timeoutMs ?? 15_000);
+          ], Math.min(deps.timeoutMs ?? 15_000, remaining));
           if (result.exitCode !== 0) {
             absent ||= ABSENT_STDERR_PATTERN.test(result.stderr);
             continue;
           }
-          let payload = result.stdout;
-          if (!normalizeCaptions(payload)) {
-            const files = (await readdir(directory)).filter((name) => SUBTITLE_FILE_PATTERN.test(name));
-            const selected = files.find((name) => name.endsWith(".vtt")) ?? files[0];
-            if (selected) payload = await readFile(join(directory, selected), "utf8");
+          const files = (await readdir(directory)).filter((name) => SUBTITLE_FILE_PATTERN.test(name));
+          // Prefer the configured language order, then vtt over srt.
+          const vttFirst = [...files].sort((a, b) => Number(b.endsWith(".vtt")) - Number(a.endsWith(".vtt")));
+          const ranked = languages.flatMap((language) => vttFirst.filter((name) => languageOfFile(name, languages) === language));
+          const selected = ranked[0] ?? vttFirst[0];
+          let text = "";
+          let language = languages[0];
+          if (selected) {
+            text = normalizeCaptions(await readFile(join(directory, selected), "utf8"));
+            language = languageOfFile(selected, languages) ?? language;
           }
-          const text = normalizeCaptions(payload);
+          if (!text) text = normalizeCaptions(result.stdout);
           if (text) return { status: "available", text, language };
           // yt-dlp exits 0 and writes no file when the requested language does not exist.
           if (NO_SUBTITLES_PATTERN.test(result.stdout) || NO_SUBTITLES_PATTERN.test(result.stderr)) absent = true;

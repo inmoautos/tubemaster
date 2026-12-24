@@ -6,6 +6,10 @@ import {
   YOUTUBE_FORCE_SSL_SCOPE,
   resolveYoutubeScopes,
   resetWriteScopesWarningForTests,
+  startGoogleDeviceAuthorization,
+  createAuthOptions,
+  YOUTUBE_SCOPES,
+  YOUTUBE_SCOPES_STRING,
 } from "./auth";
 
 // Every assertion below derives scopes from an explicit env object (or clears the
@@ -114,4 +118,81 @@ test("unrecognized TUBEMASTER_WRITE_SCOPES warns once and stays read-only; 1, 0,
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /TUBEMASTER_WRITE_SCOPES/);
   assert.match(warnings[0], /true/);
+});
+
+function withWriteScopes<T>(value: string | undefined, fn: () => Promise<T> | T): Promise<T> {
+  const previous = process.env.TUBEMASTER_WRITE_SCOPES;
+  if (value === undefined) delete process.env.TUBEMASTER_WRITE_SCOPES;
+  else process.env.TUBEMASTER_WRITE_SCOPES = value;
+  return Promise.resolve().then(fn).finally(() => {
+    if (previous === undefined) delete process.env.TUBEMASTER_WRITE_SCOPES;
+    else process.env.TUBEMASTER_WRITE_SCOPES = previous;
+  });
+}
+
+const WRITE_SCOPES = ["https://www.googleapis.com/auth/youtube", YOUTUBE_FORCE_SSL_SCOPE];
+
+test("exported YOUTUBE_SCOPES constants are the read-only defaults whatever the environment", async () => {
+  for (const value of [undefined, "1"]) {
+    await withWriteScopes(value, () => {
+      assert.deepEqual([...YOUTUBE_SCOPES].sort(), [...READ_ONLY].sort());
+      assert.equal(YOUTUBE_SCOPES_STRING, YOUTUBE_SCOPES.join(" "));
+    });
+  }
+});
+
+function nextAuthScopes(options: ReturnType<typeof createAuthOptions>) {
+  const provider = options.providers[0] as unknown as { options?: { authorization?: { params?: { scope?: string } } } };
+  return (provider.options?.authorization?.params?.scope ?? "").split(" ");
+}
+
+test("NextAuth options resolve scopes when built: read-only by default, write only with opt-in", () => {
+  process.env.GOOGLE_CLIENT_ID = "id";
+  process.env.GOOGLE_CLIENT_SECRET = "secret";
+  const readOnly = nextAuthScopes(createAuthOptions({}));
+  assert.deepEqual([...readOnly].sort(), [...READ_ONLY].sort());
+  const optIn = nextAuthScopes(createAuthOptions({ TUBEMASTER_WRITE_SCOPES: "1" }));
+  for (const w of WRITE_SCOPES) assert.equal(optIn.includes(w), true);
+});
+
+test("NextAuth options warn on an unrecognized TUBEMASTER_WRITE_SCOPES value and stay read-only", () => {
+  process.env.GOOGLE_CLIENT_ID = "id";
+  process.env.GOOGLE_CLIENT_SECRET = "secret";
+  resetWriteScopesWarningForTests();
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (message: string) => { warnings.push(message); };
+  try {
+    const scopes = nextAuthScopes(createAuthOptions({ TUBEMASTER_WRITE_SCOPES: "true" }));
+    assert.deepEqual([...scopes].sort(), [...READ_ONLY].sort());
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /TUBEMASTER_WRITE_SCOPES/);
+});
+
+async function deviceScopes(): Promise<string[]> {
+  process.env.GOOGLE_CLIENT_ID = "id";
+  const originalFetch = globalThis.fetch;
+  let body = "";
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+    body = String(init?.body ?? "");
+    return new Response(JSON.stringify({
+      device_code: "d", user_code: "u", verification_url: "https://example.test", expires_in: 60, interval: 5,
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await startGoogleDeviceAuthorization();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  return (new URLSearchParams(body).get("scope") ?? "").split(" ");
+}
+
+test("device flow requests read-only scopes by default and write scopes only with opt-in, resolved per call", async () => {
+  const readOnly = await withWriteScopes(undefined, deviceScopes);
+  assert.deepEqual([...readOnly].sort(), [...READ_ONLY].sort());
+  const optIn = await withWriteScopes("1", deviceScopes);
+  for (const w of WRITE_SCOPES) assert.equal(optIn.includes(w), true);
 });

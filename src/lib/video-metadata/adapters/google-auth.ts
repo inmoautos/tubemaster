@@ -19,7 +19,15 @@ type ResolveCredentialDependencies = {
   createOAuthClient: typeof createGoogleOAuthClient;
   getUserTokens: typeof getUserOAuthTokens;
   saveUserTokens: typeof saveUserOAuthTokens;
+  warn?: (message: string) => void;
+  env?: Record<string, string | undefined>;
 };
+
+const WRITE_GRANT_SCOPES = [
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/youtube.upload",
+];
 
 function parseScopeSet(scope?: string | null) {
   if (!scope) return new Set<string>();
@@ -79,6 +87,7 @@ export function createGoogleCredentialResolver(
     saveUserTokens: saveUserOAuthTokens,
   }
 ) {
+  let writeGrantWarned = false;
   return async function resolveGoogleCredentials(args: {
     credentialRef: CredentialRef;
     requiredScopes: readonly string[];
@@ -150,6 +159,18 @@ export function createGoogleCredentialResolver(
           message: "Access token refresh failed",
         });
       }
+    }
+
+    const env = deps.env ?? process.env;
+    if (
+      !writeGrantWarned &&
+      env.TUBEMASTER_WRITE_SCOPES !== "1" &&
+      WRITE_GRANT_SCOPES.some((scope) => resolved.scopeSet.has(scope))
+    ) {
+      writeGrantWarned = true;
+      (deps.warn ?? ((message: string) => console.warn(message)))(
+        "Stored credentials still carry a YouTube write grant at Google, but TUBEMASTER_WRITE_SCOPES is not \"1\". Logging in again does not remove it; revoke TubeMaster in Google Account > Security > Third-party access, then log in again to be read-only.",
+      );
     }
 
     assertRequiredScopes(resolved.scopeSet, args.requiredScopes);

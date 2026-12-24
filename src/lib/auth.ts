@@ -51,7 +51,13 @@ export function resolveYoutubeScopes(
     : [...YOUTUBE_READ_ONLY_SCOPES];
 }
 
-export const YOUTUBE_SCOPES: readonly string[] = resolveYoutubeScopes();
+/**
+ * Static read-only defaults. They never depend on the environment; every login
+ * path (loopback, device flow, NextAuth) resolves its scopes with
+ * resolveYoutubeScopes() at call/config time so TUBEMASTER_WRITE_SCOPES behaves
+ * identically in all of them.
+ */
+export const YOUTUBE_SCOPES: readonly string[] = [...YOUTUBE_READ_ONLY_SCOPES];
 
 export const YOUTUBE_SCOPES_STRING = YOUTUBE_SCOPES.join(" ");
 
@@ -174,7 +180,7 @@ export async function startGoogleDeviceAuthorization(args?: {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: clientId,
-      scope: (args?.scopes ?? YOUTUBE_SCOPES).join(" "),
+      scope: (args?.scopes ?? resolveYoutubeScopes()).join(" "),
     }),
   });
 
@@ -350,14 +356,17 @@ export async function revokeGoogleToken(token: string): Promise<void> {
   }
 }
 
-export const authOptions: NextAuthOptions = {
+export function createAuthOptions(
+  env: Record<string, string | undefined> = process.env,
+): NextAuthOptions {
+  return {
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
       authorization: {
         params: {
-          scope: YOUTUBE_SCOPES_STRING,
+          scope: resolveYoutubeScopes(env).join(" "),
           access_type: "offline",
           prompt: "select_account consent",
         },
@@ -392,3 +401,6 @@ export const authOptions: NextAuthOptions = {
     },
   },
 };
+}
+
+export const authOptions: NextAuthOptions = createAuthOptions();
