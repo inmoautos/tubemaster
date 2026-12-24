@@ -1,4 +1,5 @@
 import { createGoogleOAuthClient } from "../../auth";
+import { createYoutubeAnalyticsClient } from "../../youtube";
 import { DomainError } from "../../video-metadata/contracts";
 import type { ResolvedCredentials } from "../../video-metadata/contracts";
 import type {
@@ -52,13 +53,12 @@ export function createYoutubeAnalyticsApi(
 ) {
   const request = async (args: QueryArgs, params: Record<string, unknown>) => {
     if (factory) return factory().reports.query(params);
-    const { google } = await import("googleapis");
     const oauth2 = createGoogleOAuthClient();
     oauth2.setCredentials({
       access_token: args.credentials.accessToken,
       refresh_token: args.credentials.refreshToken,
     });
-    return google.youtubeAnalytics({ version: "v2", auth: oauth2 }).reports.query(params);
+    return createYoutubeAnalyticsClient(oauth2).reports.query(params);
   };
   const normalize = <T>(
     response: ProviderResponse,

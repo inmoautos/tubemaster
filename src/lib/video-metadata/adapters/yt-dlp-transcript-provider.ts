@@ -129,6 +129,7 @@ export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
         { automatic: true, code: languages.map(originalLangPattern).join(",") },
       ];
       const now = deps.now ?? Date.now;
+      let cleanupFailed = false;
       const deadline = now() + (deps.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS);
       for (const { automatic, code } of attempts) {
         const remaining = deadline - now();
@@ -167,10 +168,12 @@ export function createYtDlpTranscriptProvider(deps: Dependencies = {}) {
         } finally {
           if (directory) {
             try { await rm(directory, { recursive: true, force: true }); }
-            catch { return failure("process-error", true); }
+            // Cleanup is best effort: never discard (or override) the attempt's result from `finally`.
+            catch { cleanupFailed = true; }
           }
         }
       }
+      if (cleanupFailed) return failure("process-error", true);
       // Precedence: a transient failure (429, 5xx, network) is never masked by a
       // later "no subtitles"; then an explicit "no subtitles" signal wins over
       // malformed output, which wins over a plain non-zero exit.

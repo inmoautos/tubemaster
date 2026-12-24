@@ -233,3 +233,26 @@ test("real yt-dlp 'no subtitles' stdout/stderr text is no-captions", async () =>
   const provider = createYtDlpTranscriptProvider({ run: async () => ({ exitCode: 0, stdout, stderr: "" }) });
   assert.deepEqual(await provider.getTranscript({ videoId }), { status: "unavailable", reason: "no-captions" });
 });
+
+test("JD-B-007: a temp-dir cleanup failure does not discard a transcript that was already read", async () => {
+  const { chmod, mkdir } = await import("node:fs/promises");
+  let locked = "";
+  const provider = createYtDlpTranscriptProvider({ run: async (args) => {
+    const output = args[args.indexOf("--output") + 1];
+    await writeFile(`${output}.en.vtt`, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nKept\n");
+    locked = `${dirname(output)}/locked`;
+    await mkdir(locked);
+    await writeFile(`${locked}/x`, "x");
+    await chmod(locked, 0o500); // rm cannot unlink inside it
+    return { exitCode: 0, stdout: "", stderr: "" };
+  } });
+  try {
+    assert.deepEqual(await provider.getTranscript({ videoId }), { status: "available", text: "Kept", language: "en" });
+  } finally {
+    if (locked) {
+      await chmod(locked, 0o700);
+      const { rm } = await import("node:fs/promises");
+      await rm(dirname(locked), { recursive: true, force: true });
+    }
+  }
+});

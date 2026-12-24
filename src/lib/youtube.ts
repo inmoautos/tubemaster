@@ -1,5 +1,5 @@
 import { google } from "googleapis";
-import type { youtube_v3 } from "googleapis";
+import type { youtube_v3, youtubeAnalytics_v2 } from "googleapis";
 import { createGoogleOAuthClient } from "./auth";
 import { getUserOAuthTokens, saveUserOAuthTokens } from "./db";
 import type { QuotaAccountant } from "./quota/accountant";
@@ -27,48 +27,159 @@ export function isYoutubeWriteEnabled(
   return env.TUBEMASTER_WRITE_SCOPES === "1";
 }
 
-function guardReadOnly<T extends object>(obj: T, path: string): T {
+/** Property names that expose the client internals (and through them the auth client and `google`). */
+const HIDDEN_PROPERTIES = new Set(["context", "_options", "google", "auth"]);
+
+/** Analytics reads: `reports.query` is a GET in the YouTube Analytics API. */
+const ANALYTICS_READ_ONLY_METHODS = new Set([...READ_ONLY_METHODS, "query"]);
+
+function refusal(operation: string, args: unknown[]): Promise<never> | undefined {
+  const error = new YoutubeReadOnlyError(operation);
+  const callback = args.find((arg) => typeof arg === "function") as ((e: unknown) => void) | undefined;
+  if (callback) {
+    // Callback style: report through the callback, never throw synchronously.
+    queueMicrotask(() => callback(error));
+    return undefined;
+  }
+  return Promise.reject(error);
+}
+
+function guardReadOnly<T extends object>(obj: T, path: string, readMethods: ReadonlySet<string> = READ_ONLY_METHODS): T {
   // The proxy target is an empty shadow object: googleapis defines non-configurable
   // properties on the real client, and proxy invariants forbid replacing those.
   return new Proxy({} as T, {
     get(_shadow, property) {
+      if (typeof property === "string" && HIDDEN_PROPERTIES.has(property)) return undefined;
       const value = Reflect.get(obj, property, obj);
       if (typeof property !== "string") return value;
       const operation = path ? `${path}.${property}` : property;
       if (typeof value === "function") {
         // Only API resource methods (resource.method) are guarded; the client itself has none.
-        if (!path || READ_ONLY_METHODS.has(property)) {
-          return (...args: unknown[]) => value.apply(obj, args);
-        }
+        if (!path) return (...args: unknown[]) => value.apply(obj, args);
         return (...args: unknown[]) => {
           if (isYoutubeWriteEnabled()) return value.apply(obj, args);
-          throw new YoutubeReadOnlyError(operation);
+          if (!readMethods.has(property)) return refusal(operation, args);
+          // A read must stay a read: drop a per-call options object (method/url/... overrides).
+          const [params, second, ...rest] = args;
+          const safe =
+            second !== undefined && typeof second !== "function"
+              ? [params, ...rest.filter((arg) => typeof arg === "function")]
+              : args;
+          return value.apply(obj, safe);
         };
       }
       if (
         value !== null &&
         typeof value === "object" &&
-        Object.getPrototypeOf(value) !== Object.prototype &&
-        !path.includes(".")
+        Object.getPrototypeOf(value) !== Object.prototype
       ) {
-        return guardReadOnly(value as object, operation);
+        return guardReadOnly(value as object, operation, readMethods);
       }
       return value;
     },
   });
 }
 
+const WRITE_PROTECTED_HOSTS = [
+  /^(?:[a-z0-9-]+\.)?youtube\.googleapis\.com$/i,
+  /^(?:[a-z0-9-]+\.)?youtubeanalytics\.googleapis\.com$/i,
+  /^(?:[a-z0-9-]+\.)?youtubereporting\.googleapis\.com$/i,
+  /^(?:[a-z0-9-]+\.)?youtube\.com$/i,
+];
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
+const GUARDED = Symbol.for("tubemaster.youtubeReadOnlyTransport");
+
+type HttpOptions = { url?: string | URL; baseURL?: string; baseUrl?: string; method?: string; headers?: unknown };
+
+/** True when this request would write to a YouTube host and read-only mode is on. */
+function isBlockedHttpRequest(input: unknown): string | undefined {
+  if (isYoutubeWriteEnabled()) return undefined;
+  const options: HttpOptions = typeof input === "string" || input instanceof URL ? { url: input } : ((input ?? {}) as HttpOptions);
+  const method = String(options.method ?? "GET").toUpperCase();
+  const headers = options.headers as Record<string, unknown> | Headers | undefined;
+  const override =
+    headers instanceof Headers
+      ? headers.has("x-http-method-override")
+      : Object.keys((headers as object) ?? {}).some((k) => k.toLowerCase() === "x-http-method-override");
+  if (SAFE_METHODS.has(method) && !override) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(String(options.url ?? ""), options.baseURL ?? options.baseUrl);
+  } catch {
+    // Fail closed: an unparsable target with a write method is refused.
+    return `${method} <unparseable url>`;
+  }
+  const youtube =
+    WRITE_PROTECTED_HOSTS.some((re) => re.test(parsed.hostname)) ||
+    (parsed.hostname.toLowerCase() === "www.googleapis.com" && /(^|\/)youtube(\/|$)/.test(parsed.pathname));
+  return youtube ? `${method} ${parsed.host}${parsed.pathname}` : undefined;
+}
+
+type Transport = { request: (options: unknown, callback?: (...a: unknown[]) => void) => unknown };
+
+function wrapRequest<F extends (...args: never[]) => unknown>(original: F): F {
+  return function guarded(this: unknown, options: unknown, ...rest: unknown[]) {
+    const blocked = isBlockedHttpRequest(options);
+    if (blocked) {
+      const error = new YoutubeReadOnlyError(blocked);
+      const callback = rest.find((arg) => typeof arg === "function") as ((e: unknown) => void) | undefined;
+      if (callback) {
+        queueMicrotask(() => callback(error));
+        return undefined;
+      }
+      return Promise.reject(error);
+    }
+    return (original as unknown as (...a: unknown[]) => unknown).call(this, options, ...rest);
+  } as unknown as F;
+}
+
+/**
+ * HTTP-layer guard: wraps the auth client's request/requestAsync and its gaxios
+ * transporter so that, in read-only mode, no non-GET request to a YouTube host
+ * (data, analytics, reporting, upload) can leave the process whatever code built it.
+ * OAuth token endpoints (oauth2.googleapis.com) are not YouTube hosts and keep working.
+ * Idempotent; evaluated per request so TUBEMASTER_WRITE_SCOPES=1 still opts in.
+ */
+export function guardYoutubeAuth<T>(auth: T): T {
+  if (!auth || typeof auth !== "object") return auth;
+  const target = auth as unknown as Record<string | symbol, unknown>;
+  if (target[GUARDED]) return auth;
+  for (const name of ["request", "requestAsync"]) {
+    if (typeof target[name] === "function") {
+      target[name] = wrapRequest((target[name] as (...a: unknown[]) => unknown).bind(auth));
+    }
+  }
+  const transporter = target.transporter as Transport | undefined;
+  if (transporter && typeof transporter.request === "function" && !(transporter as unknown as Record<symbol, unknown>)[GUARDED]) {
+    transporter.request = wrapRequest(transporter.request.bind(transporter));
+    (transporter as unknown as Record<symbol, unknown>)[GUARDED] = true;
+  }
+  target[GUARDED] = true;
+  return auth;
+}
+
 /**
  * Central YouTube client factory: every caller (stored-token routes, CLI/MCP
  * adapters, upload, scheduling, recovery, playlists, metadata) builds its
- * client here, so the read-only guard is enforced once. Without
- * TUBEMASTER_WRITE_SCOPES=1 any write method throws YoutubeReadOnlyError
- * before a request is built, whatever scopes the stored token carries.
+ * client here, so the read-only guard is enforced once. Two layers: the auth
+ * client's HTTP layer refuses non-GET YouTube requests, and the client's
+ * methods refuse writes before a request is built (all depths, no `context`).
  */
 export function createYoutubeClient(
   auth: youtube_v3.Options["auth"]
 ): youtube_v3.Youtube {
-  return guardReadOnly(google.youtube({ version: "v3", auth }), "");
+  return guardReadOnly(google.youtube({ version: "v3", auth: guardYoutubeAuth(auth) }), "");
+}
+
+/** Guarded YouTube Analytics client (the API has groups/groupItems writes). */
+export function createYoutubeAnalyticsClient(
+  auth: youtubeAnalytics_v2.Options["auth"]
+): youtubeAnalytics_v2.Youtubeanalytics {
+  return guardReadOnly(
+    google.youtubeAnalytics({ version: "v2", auth: guardYoutubeAuth(auth) }),
+    "",
+    ANALYTICS_READ_ONLY_METHODS,
+  );
 }
 
 export async function getAuthenticatedYoutube(
