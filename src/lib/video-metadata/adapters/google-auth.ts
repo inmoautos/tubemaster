@@ -162,15 +162,23 @@ export function createGoogleCredentialResolver(
     }
 
     const env = deps.env ?? process.env;
-    if (
-      !writeGrantWarned &&
-      env.TUBEMASTER_WRITE_SCOPES !== "1" &&
-      WRITE_GRANT_SCOPES.some((scope) => resolved.scopeSet.has(scope))
-    ) {
-      writeGrantWarned = true;
-      (deps.warn ?? ((message: string) => console.warn(message)))(
-        "Stored credentials still carry a YouTube write grant at Google, but TUBEMASTER_WRITE_SCOPES is not \"1\". Logging in again does not remove it; revoke TubeMaster in Google Account > Security > Third-party access, then log in again to be read-only.",
-      );
+    if (env.TUBEMASTER_WRITE_SCOPES !== "1" && WRITE_GRANT_SCOPES.some((scope) => resolved.scopeSet.has(scope))) {
+      if (!writeGrantWarned) {
+        writeGrantWarned = true;
+        (deps.warn ?? ((message: string) => console.warn(message)))(
+          "Stored credentials still carry a YouTube write grant at Google, but TUBEMASTER_WRITE_SCOPES is not \"1\": TubeMaster ignores it and stays read-only. Revoke TubeMaster in Google Account > Security > Third-party access to remove the grant at Google.",
+        );
+      }
+      // Runtime guard: without the explicit opt-in, stored write scopes count as absent.
+      resolved.scopeSet = new Set([...resolved.scopeSet].filter((scope) => !WRITE_GRANT_SCOPES.includes(scope)));
+      const missingWrite = args.requiredScopes.filter((scope) => WRITE_GRANT_SCOPES.includes(scope));
+      if (missingWrite.length > 0) {
+        throw new DomainError({
+          code: "AUTH_SCOPE_INSUFFICIENT",
+          message: "Credentials are missing required OAuth scopes: write operations are disabled unless TUBEMASTER_WRITE_SCOPES=1 is set (then log in again).",
+          details: { missingScopes: missingWrite },
+        });
+      }
     }
 
     assertRequiredScopes(resolved.scopeSet, args.requiredScopes);

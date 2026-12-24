@@ -1,6 +1,6 @@
 import { createGoogleOAuthClient, YOUTUBE_FORCE_SSL_SCOPE } from "@/lib/auth";
 import { createYoutubeClient } from "@/lib/youtube";
-import { createYtDlpTranscriptProvider } from "./yt-dlp-transcript-provider";
+import { createYtDlpTranscriptProvider, parseTranscriptLanguages } from "./yt-dlp-transcript-provider";
 import type { QuotaAccountant, QuotaOperation } from "../../quota/accountant";
 import type {
   ResolvedCredentials,
@@ -34,7 +34,7 @@ type YoutubeClientLike = {
 
 type TranscriptProviderDeps = {
   provider?: string;
-  createYtDlpProvider?: () => ReturnType<typeof createYtDlpTranscriptProvider>;
+  createYtDlpProvider?: (options?: { languages?: string[] }) => ReturnType<typeof createYtDlpTranscriptProvider>;
   createOAuthClient?: () => OAuthClientLike;
   createYoutubeClient?: (oauth: OAuthClientLike) => YoutubeClientLike;
 };
@@ -214,7 +214,9 @@ function accountTranscript(args: { videoId: string; operationId?: string; quotaA
 
 export function createTranscriptProvider(deps: TranscriptProviderDeps = {}) {
   const provider = deps.provider ?? process.env.YOUTUBE_TRANSCRIPT_PROVIDER ?? "youtube-captions";
-  const publicProvider = (deps.createYtDlpProvider ?? createYtDlpTranscriptProvider)();
+  const publicProvider = (deps.createYtDlpProvider ?? createYtDlpTranscriptProvider)({
+    languages: parseTranscriptLanguages(process.env.YOUTUBE_TRANSCRIPT_LANGUAGES),
+  });
   const createOAuthClient =
     deps.createOAuthClient ?? (() => createGoogleOAuthClient() as unknown as OAuthClientLike);
   const createYoutube =
@@ -231,6 +233,8 @@ export function createTranscriptProvider(deps: TranscriptProviderDeps = {}) {
       operationId?: string;
       quotaAccountant?: QuotaAccountant;
       channelId?: string;
+      /** When false, a session without youtube.force-ssl does not fall back to yt-dlp. Default true. */
+      allowPublicFallback?: boolean;
     }): Promise<TranscriptResult> {
       const selectedProvider = args.provider ?? provider;
       if (selectedProvider === "yt-dlp") return publicProvider.getTranscript({ videoId: args.videoId });
@@ -245,6 +249,7 @@ export function createTranscriptProvider(deps: TranscriptProviderDeps = {}) {
       // captions.list/download require youtube.force-ssl, which the read-only default
       // never requests. Without it, use the public provider instead of a doomed API call.
       if (!args.credentials.scopeSet.has(YOUTUBE_FORCE_SSL_SCOPE)) {
+        if (args.allowPublicFallback === false) return { status: "unsupported", reason: "provider-missing" };
         return publicProvider.getTranscript({ videoId: args.videoId });
       }
       const oauth2 = createOAuthClient();

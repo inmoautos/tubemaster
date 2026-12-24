@@ -65,8 +65,8 @@ Fix:
    - `https://www.googleapis.com/auth/youtube.readonly`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
 2. Write operations (upload, scheduling, metadata and playlist edits) return this error by default. Only if you want them: set `TUBEMASTER_WRITE_SCOPES=1`, add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, and log in again.
-3. Migrating from the old write scopes: logging in again without revoking keeps the old write grant at Google (TubeMaster logs a one-time warning); only revoking TubeMaster in Google Account → Security → Third-party access and logging in again makes it read-only. The dashboard upload/schedule UI stays visible but fails by default with this error.
-3. Revoke prior authorization (Google Account → Security → Third-party access) or run local logout, then log in again to grant the new scope set.
+3. Old tokens that still carry write scopes are ignored at runtime unless `TUBEMASTER_WRITE_SCOPES=1` (TubeMaster logs a one-time warning), so write operations fail with this error even though Google still holds the grant. The dashboard upload/schedule UI stays visible but fails by default.
+4. To remove the old grant at Google, revoke TubeMaster in Google Account → Security → Third-party access, then log in again. `auth logout` only clears the local token; it does not revoke anything at Google.
 
 ### Transcript unavailable: `permissions-insufficient`
 
@@ -77,7 +77,7 @@ Fix:
 1. Install `yt-dlp` and make sure it is on `PATH` (see [transcripts](transcripts.md)), or pass `--provider yt-dlp` explicitly.
 2. Retry:
    - `npm run cli:video-metadata -- transcript --videoId <VIDEO_ID>`
-3. The automatic fallback cannot reach private or unlisted own videos (anonymous access only), sends the server IP and video ID to YouTube, and runs yt-dlp up to 3 times (45 s total budget); see [transcripts](transcripts.md#limits-of-the-automatic-yt-dlp-fallback).
+3. The automatic fallback cannot reach private or unlisted own videos (anonymous access only), sends the server IP and video ID to YouTube, and runs yt-dlp up to 2 times (45 s total budget); see [transcripts](transcripts.md#limits-of-the-automatic-yt-dlp-fallback).
 4. Only if you need the YouTube captions API (your own videos, write access granted): set `TUBEMASTER_WRITE_SCOPES=1`, add `youtube` and `youtube.force-ssl` to the consent screen, revoke prior authorization, and run `npm run cli:video-metadata -- auth login`.
 
 ---

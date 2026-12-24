@@ -9,7 +9,6 @@ import {
   startGoogleDeviceAuthorization,
   createAuthOptions,
   YOUTUBE_SCOPES,
-  YOUTUBE_SCOPES_STRING,
 } from "./auth";
 
 // Every assertion below derives scopes from an explicit env object (or clears the
@@ -136,7 +135,6 @@ test("exported YOUTUBE_SCOPES constants are the read-only defaults whatever the 
   for (const value of [undefined, "1"]) {
     await withWriteScopes(value, () => {
       assert.deepEqual([...YOUTUBE_SCOPES].sort(), [...READ_ONLY].sort());
-      assert.equal(YOUTUBE_SCOPES_STRING, YOUTUBE_SCOPES.join(" "));
     });
   }
 });

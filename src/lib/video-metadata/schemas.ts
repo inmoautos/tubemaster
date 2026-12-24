@@ -128,6 +128,8 @@ export const previewMetadataBatchInputSchema = z
     credentialRef: credentialRefSchema,
     videoIds: z.array(youtubeVideoIdSchema).min(1).max(50),
     editorialPrompt: z.string().trim().min(1),
+    /** Opt in to the public yt-dlp transcript fallback for every video of the batch (off by default). */
+    publicTranscriptFallback: z.boolean().optional(),
   })
   .strict()
   .superRefine((value, context) => {

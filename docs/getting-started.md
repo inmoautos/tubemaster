@@ -54,9 +54,7 @@ TubeMaster uses Google OAuth, YouTube Data API v3, and YouTube Analytics API v2.
 
 > These are the default scopes requested by the app (`src/lib/auth.ts`): **read-only**, so new logins cannot modify your channel. Write features (upload, scheduling, metadata and playlist edits) need an explicit opt-in: set `TUBEMASTER_WRITE_SCOPES=1` (default off; other values stay read-only and log a warning) and also add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, then re-authenticate.
 >
-> **Migrating from the old write scopes:** logging in again without revoking keeps the previous write grant at Google; only revoking TubeMaster (Google Account → Security → Third-party access) and logging in again makes the grant read-only. TubeMaster logs a one-time warning when stored credentials still carry write scopes while `TUBEMASTER_WRITE_SCOPES` is not `1`. The dashboard upload/schedule UI stays visible but those actions fail by default (`AUTH_SCOPE_INSUFFICIENT`).
->
-> **Migration for existing users:** a token granted before this change keeps its write scopes, and TubeMaster does not downgrade it. To guarantee read-only access, revoke TubeMaster in your Google Account (Security → Third-party access) and log in again; the new grant only has the read-only scopes. A runtime guard that ignores stored write scopes is not implemented.
+> **Migrating from the old write scopes:** a runtime guard ignores stored write scopes (`youtube`, `youtube.force-ssl`, `youtube.upload`) unless `TUBEMASTER_WRITE_SCOPES=1`: upload, scheduling, metadata and playlist edits fail with `AUTH_SCOPE_INSUFFICIENT` (the message points to the opt-in) and TubeMaster logs a one-time warning. The grant itself stays at Google until you revoke TubeMaster (Google Account → Security → Third-party access); logging in again does not remove it. The dashboard upload/schedule UI stays visible but those actions fail by default.
 
 ### 1.4 Create OAuth client credentials
 

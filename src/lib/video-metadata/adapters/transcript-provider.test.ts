@@ -353,3 +353,29 @@ test("session with force-ssl keeps using the captions API and never calls yt-dlp
   const result = await provider.getTranscript({ credentials: makeCredentials(), videoId: "abcdefghijk" });
   assert.equal(result.status, "available");
 });
+
+test("YOUTUBE_TRANSCRIPT_LANGUAGES is plumbed into the default yt-dlp provider (es first by default)", async () => {
+  const seen: Array<string[] | undefined> = [];
+  const original = process.env.YOUTUBE_TRANSCRIPT_LANGUAGES;
+  try {
+    for (const value of [undefined, "pt,en"]) {
+      if (value === undefined) delete process.env.YOUTUBE_TRANSCRIPT_LANGUAGES; else process.env.YOUTUBE_TRANSCRIPT_LANGUAGES = value;
+      createTranscriptProvider({ createYtDlpProvider: (options) => { seen.push(options?.languages); return { getTranscript: async () => ({ status: "unavailable", reason: "no-captions" }) }; } });
+    }
+  } finally {
+    if (original === undefined) delete process.env.YOUTUBE_TRANSCRIPT_LANGUAGES; else process.env.YOUTUBE_TRANSCRIPT_LANGUAGES = original;
+  }
+  assert.deepEqual(seen, [["es", "en"], ["pt", "en"]]);
+});
+
+test("allowPublicFallback=false skips the yt-dlp fallback without scopes; default keeps it", async () => {
+  let calls = 0;
+  const provider = createTranscriptProvider({
+    createYtDlpProvider: () => ({ getTranscript: async () => { calls += 1; return { status: "available", text: "Public" }; } }),
+  });
+  const credentials = { ...makeCredentials(), scopeSet: new Set(["https://www.googleapis.com/auth/youtube.readonly"]) };
+  assert.deepEqual(await provider.getTranscript({ credentials, videoId: "abcdefghijk", allowPublicFallback: false }), { status: "unsupported", reason: "provider-missing" });
+  assert.equal(calls, 0);
+  assert.deepEqual(await provider.getTranscript({ credentials, videoId: "abcdefghijk" }), { status: "available", text: "Public" });
+  assert.equal(calls, 1);
+});

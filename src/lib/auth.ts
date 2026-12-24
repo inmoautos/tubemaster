@@ -59,8 +59,6 @@ export function resolveYoutubeScopes(
  */
 export const YOUTUBE_SCOPES: readonly string[] = [...YOUTUBE_READ_ONLY_SCOPES];
 
-export const YOUTUBE_SCOPES_STRING = YOUTUBE_SCOPES.join(" ");
-
 export type OAuthTokenSet = {
   accessToken: string;
   refreshToken: string | null;
@@ -360,47 +358,47 @@ export function createAuthOptions(
   env: Record<string, string | undefined> = process.env,
 ): NextAuthOptions {
   return {
-  providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      authorization: {
-        params: {
-          scope: resolveYoutubeScopes(env).join(" "),
-          access_type: "offline",
-          prompt: "select_account consent",
+    providers: [
+      GoogleProvider({
+        clientId: process.env.GOOGLE_CLIENT_ID!,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+        authorization: {
+          params: {
+            scope: resolveYoutubeScopes(env).join(" "),
+            access_type: "offline",
+            prompt: "select_account consent",
+          },
         },
+      }),
+    ],
+    callbacks: {
+      async signIn({ user, account }) {
+        if (!account) return false;
+
+        await upsertUserOAuthOnSignIn({
+          userId: user.id,
+          name: user.name ?? null,
+          email: user.email!,
+          image: user.image ?? null,
+          accessToken: account.access_token ?? null,
+          refreshToken: account.refresh_token ?? null,
+          tokenExpiry: account.expires_at ?? null,
+          scope: account.scope ?? null,
+        });
+
+        return true;
       },
-    }),
-  ],
-  callbacks: {
-    async signIn({ user, account }) {
-      if (!account) return false;
-
-      await upsertUserOAuthOnSignIn({
-        userId: user.id,
-        name: user.name ?? null,
-        email: user.email!,
-        image: user.image ?? null,
-        accessToken: account.access_token ?? null,
-        refreshToken: account.refresh_token ?? null,
-        tokenExpiry: account.expires_at ?? null,
-        scope: account.scope ?? null,
-      });
-
-      return true;
+      async session({ session, token }) {
+        if (token.sub) {
+          session.user = { ...session.user, id: token.sub };
+        }
+        return session;
+      },
+      async jwt({ token }) {
+        return token;
+      },
     },
-    async session({ session, token }) {
-      if (token.sub) {
-        session.user = { ...session.user, id: token.sub };
-      }
-      return session;
-    },
-    async jwt({ token }) {
-      return token;
-    },
-  },
-};
+  };
 }
 
 export const authOptions: NextAuthOptions = createAuthOptions();
