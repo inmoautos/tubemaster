@@ -24,14 +24,29 @@ export const YOUTUBE_WRITE_OPT_IN_SCOPES = [
   YOUTUBE_FORCE_SSL_SCOPE,
 ] as const;
 
+let writeScopesWarned = false;
+
+export function resetWriteScopesWarningForTests() {
+  writeScopesWarned = false;
+}
+
 /**
  * Read-only by default. Write scopes (youtube, youtube.force-ssl) are only
- * requested when TUBEMASTER_WRITE_SCOPES=1 is set explicitly.
+ * requested when TUBEMASTER_WRITE_SCOPES=1 is set explicitly. Any other value
+ * stays read-only; unrecognized values (not unset, "", "0" or "1") warn once.
  */
 export function resolveYoutubeScopes(
   env: Record<string, string | undefined> = process.env,
+  warn: (message: string) => void = (message) => console.warn(message),
 ): readonly string[] {
-  return env.TUBEMASTER_WRITE_SCOPES === "1"
+  const flag = env.TUBEMASTER_WRITE_SCOPES;
+  if (flag !== undefined && flag !== "" && flag !== "0" && flag !== "1" && !writeScopesWarned) {
+    writeScopesWarned = true;
+    warn(
+      `TUBEMASTER_WRITE_SCOPES=${JSON.stringify(flag)} is not recognized; staying read-only. Set it to "1" to request write scopes.`,
+    );
+  }
+  return flag === "1"
     ? [...YOUTUBE_READ_ONLY_SCOPES, ...YOUTUBE_WRITE_OPT_IN_SCOPES]
     : [...YOUTUBE_READ_ONLY_SCOPES];
 }
@@ -91,7 +106,7 @@ export function buildGoogleLoopbackAuthUrl(args: {
   const authUrl = oauthClient.generateAuthUrl({
     access_type: "offline",
     prompt: "select_account consent",
-    scope: (args.scopes ?? YOUTUBE_SCOPES) as string[],
+    scope: [...(args.scopes ?? resolveYoutubeScopes())],
     state: args.state,
     redirect_uri: args.redirectUri,
   });

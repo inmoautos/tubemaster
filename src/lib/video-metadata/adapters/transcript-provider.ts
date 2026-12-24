@@ -1,4 +1,4 @@
-import { createGoogleOAuthClient } from "@/lib/auth";
+import { createGoogleOAuthClient, YOUTUBE_FORCE_SSL_SCOPE } from "@/lib/auth";
 import { createYoutubeClient } from "@/lib/youtube";
 import { createYtDlpTranscriptProvider } from "./yt-dlp-transcript-provider";
 import type { QuotaAccountant, QuotaOperation } from "../../quota/accountant";
@@ -242,6 +242,11 @@ export function createTranscriptProvider(deps: TranscriptProviderDeps = {}) {
       }
 
       if (!args.credentials) return { status: "unsupported", reason: "provider-missing" };
+      // captions.list/download require youtube.force-ssl, which the read-only default
+      // never requests. Without it, use the public provider instead of a doomed API call.
+      if (!args.credentials.scopeSet.has(YOUTUBE_FORCE_SSL_SCOPE)) {
+        return publicProvider.getTranscript({ videoId: args.videoId });
+      }
       const oauth2 = createOAuthClient();
       oauth2.setCredentials({
         access_token: args.credentials.accessToken,

@@ -51,7 +51,9 @@ TubeMaster uses Google OAuth, YouTube Data API v3, and YouTube Analytics API v2.
    - `https://www.googleapis.com/auth/youtube.readonly`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
 
-> These are the default scopes requested by the app (`src/lib/auth.ts`): **read-only**, so TubeMaster cannot modify your channel. Write features (upload, scheduling, metadata and playlist edits) need an explicit opt-in: set `TUBEMASTER_WRITE_SCOPES=1` (default off) and also add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, then re-authenticate. Existing users must re-authenticate after this scope is added; updating the consent screen alone does not upgrade their grants.
+> These are the default scopes requested by the app (`src/lib/auth.ts`): **read-only**, so new logins cannot modify your channel. Write features (upload, scheduling, metadata and playlist edits) need an explicit opt-in: set `TUBEMASTER_WRITE_SCOPES=1` (default off; other values stay read-only and log a warning) and also add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, then re-authenticate.
+>
+> **Migration for existing users:** a token granted before this change keeps its write scopes, and TubeMaster does not downgrade it. To guarantee read-only access, revoke TubeMaster in your Google Account (Security → Third-party access) and log in again; the new grant only has the read-only scopes. A runtime guard that ignores stored write scopes is not implemented.
 
 ### 1.4 Create OAuth client credentials
 

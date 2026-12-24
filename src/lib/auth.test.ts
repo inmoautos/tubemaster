@@ -4,9 +4,13 @@ import {
   buildGoogleLoopbackAuthUrl,
   YOUTUBE_ANALYTICS_READ_SCOPE,
   YOUTUBE_FORCE_SSL_SCOPE,
-  YOUTUBE_SCOPES,
   resolveYoutubeScopes,
+  resetWriteScopesWarningForTests,
 } from "./auth";
+
+// Every assertion below derives scopes from an explicit env object (or clears the
+// ambient variable), so results never depend on the shell's TUBEMASTER_WRITE_SCOPES.
+const DEFAULT_SCOPES = resolveYoutubeScopes({});
 
 test("YOUTUBE_ANALYTICS_READ_SCOPE equals the analytics readonly scope", () => {
   assert.equal(
@@ -16,13 +20,8 @@ test("YOUTUBE_ANALYTICS_READ_SCOPE equals the analytics readonly scope", () => {
 });
 
 test("YOUTUBE_SCOPES includes the analytics readonly scope", () => {
-  assert.equal(
-    (YOUTUBE_SCOPES as readonly string[]).includes(
-      YOUTUBE_ANALYTICS_READ_SCOPE,
-    ),
-    true,
-  );
-  assert.equal(YOUTUBE_SCOPES.length, 5);
+  assert.equal(DEFAULT_SCOPES.includes(YOUTUBE_ANALYTICS_READ_SCOPE), true);
+  assert.equal(DEFAULT_SCOPES.length, 5);
 });
 
 const READ_ONLY = [
@@ -39,9 +38,9 @@ const WRITE = [
 ];
 
 test("default YouTube scopes are read-only (no write scopes)", () => {
-  assert.deepEqual([...YOUTUBE_SCOPES].sort(), [...READ_ONLY].sort());
-  for (const w of WRITE) assert.equal((YOUTUBE_SCOPES as readonly string[]).includes(w), false);
-  assert.equal((YOUTUBE_SCOPES as readonly string[]).includes(YOUTUBE_FORCE_SSL_SCOPE), false);
+  assert.deepEqual([...DEFAULT_SCOPES].sort(), [...READ_ONLY].sort());
+  for (const w of WRITE) assert.equal(DEFAULT_SCOPES.includes(w), false);
+  assert.equal(DEFAULT_SCOPES.includes(YOUTUBE_FORCE_SSL_SCOPE), false);
 });
 
 test("resolveYoutubeScopes is read-only unless TUBEMASTER_WRITE_SCOPES=1", () => {
@@ -64,11 +63,19 @@ test("buildGoogleLoopbackAuthUrl includes redirect_uri in generated URL", () => 
   process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
 
   const redirectUri = "http://127.0.0.1:43123";
-  const authUrl = buildGoogleLoopbackAuthUrl({
-    redirectUri,
-    state: "test-state",
-    codeChallenge: "test-challenge",
-  });
+  const previous = process.env.TUBEMASTER_WRITE_SCOPES;
+  delete process.env.TUBEMASTER_WRITE_SCOPES;
+  let authUrl: string;
+  try {
+    authUrl = buildGoogleLoopbackAuthUrl({
+      redirectUri,
+      state: "test-state",
+      codeChallenge: "test-challenge",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.TUBEMASTER_WRITE_SCOPES;
+    else process.env.TUBEMASTER_WRITE_SCOPES = previous;
+  }
 
   const url = new URL(authUrl);
 
@@ -80,4 +87,31 @@ test("buildGoogleLoopbackAuthUrl includes redirect_uri in generated URL", () => 
   assert.equal(requested.includes(YOUTUBE_FORCE_SSL_SCOPE), false);
   assert.equal(requested.includes("https://www.googleapis.com/auth/youtube"), false);
   assert.equal(requested.includes("https://www.googleapis.com/auth/youtube.readonly"), true);
+});
+
+test("buildGoogleLoopbackAuthUrl resolves scopes at call time (opt-in adds write scopes)", () => {
+  process.env.GOOGLE_CLIENT_ID = "test-client-id";
+  process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
+  const previous = process.env.TUBEMASTER_WRITE_SCOPES;
+  process.env.TUBEMASTER_WRITE_SCOPES = "1";
+  try {
+    const url = new URL(buildGoogleLoopbackAuthUrl({ redirectUri: "http://127.0.0.1:43123", state: "s", codeChallenge: "c" }));
+    assert.equal((url.searchParams.get("scope") ?? "").split(" ").includes(YOUTUBE_FORCE_SSL_SCOPE), true);
+  } finally {
+    if (previous === undefined) delete process.env.TUBEMASTER_WRITE_SCOPES;
+    else process.env.TUBEMASTER_WRITE_SCOPES = previous;
+  }
+});
+
+test("unrecognized TUBEMASTER_WRITE_SCOPES warns once and stays read-only; 1, 0, empty and unset do not warn", () => {
+  resetWriteScopesWarningForTests();
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  for (const v of [undefined, "", "0", "1"]) resolveYoutubeScopes({ TUBEMASTER_WRITE_SCOPES: v }, warn);
+  assert.equal(warnings.length, 0);
+  assert.deepEqual([...resolveYoutubeScopes({ TUBEMASTER_WRITE_SCOPES: "true" }, warn)].sort(), [...READ_ONLY].sort());
+  resolveYoutubeScopes({ TUBEMASTER_WRITE_SCOPES: "yes" }, warn);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /TUBEMASTER_WRITE_SCOPES/);
+  assert.match(warnings[0], /true/);
 });

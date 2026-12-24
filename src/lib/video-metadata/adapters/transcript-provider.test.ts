@@ -20,7 +20,10 @@ function makeCredentials(): ResolvedCredentials {
     accessToken: "access-token",
     refreshToken: "refresh-token",
     tokenExpiry: 111,
-    scopeSet: new Set(["https://www.googleapis.com/auth/youtube.readonly"]),
+    scopeSet: new Set([
+      "https://www.googleapis.com/auth/youtube.readonly",
+      "https://www.googleapis.com/auth/youtube.force-ssl",
+    ]),
   };
 }
 
@@ -319,4 +322,34 @@ test("transcript provider returns unsupported when provider is not youtube-capti
     status: "unsupported",
     reason: "provider-missing",
   });
+});
+
+test("read-only session (no force-ssl) routes youtube-captions to yt-dlp without calling the captions API", async () => {
+  let ytDlpCalls = 0;
+  const provider = createTranscriptProvider({
+    provider: "youtube-captions",
+    createOAuthClient: () => { throw new Error("OAuth must not run"); },
+    createYoutubeClient: () => { throw new Error("captions API must not run"); },
+    createYtDlpProvider: () => ({ getTranscript: async () => { ytDlpCalls += 1; return { status: "available", text: "Public", language: "es" }; } }),
+  });
+  const readOnly: ResolvedCredentials = {
+    ...makeCredentials(),
+    scopeSet: new Set(["https://www.googleapis.com/auth/youtube.readonly"]),
+  };
+  assert.deepEqual(await provider.getTranscript({ credentials: readOnly, videoId: "abcdefghijk" }), { status: "available", text: "Public", language: "es" });
+  assert.equal(ytDlpCalls, 1);
+});
+
+test("session with force-ssl keeps using the captions API and never calls yt-dlp", async () => {
+  const provider = createTranscriptProvider({
+    provider: "youtube-captions",
+    createOAuthClient: () => ({ setCredentials: () => undefined }),
+    createYoutubeClient: () => ({ captions: {
+      list: async () => ({ data: { items: [{ id: "c1" }] } }),
+      download: async () => ({ data: "1\n00:00:00,000 --> 00:00:01,000\nFrom API\n" }),
+    } }),
+    createYtDlpProvider: () => ({ getTranscript: async () => { throw new Error("yt-dlp must not run"); } }),
+  });
+  const result = await provider.getTranscript({ credentials: makeCredentials(), videoId: "abcdefghijk" });
+  assert.equal(result.status, "available");
 });

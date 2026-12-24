@@ -15,7 +15,7 @@ test("manual captions precede auto captions and normalize VTT", async () => {
       : { exitCode: 0, stdout: "WEBVTT\n\ncue-id\n00:00:00.000 --> 00:00:01.000\n<b>Hello</b>\n", stderr: "" };
   } });
   assert.deepEqual(await provider.getTranscript({ videoId }), { status: "available", text: "Hello", language: "en" });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.equal(calls[0]?.at(-1), `https://www.youtube.com/watch?v=${videoId}`);
 });
 
@@ -86,10 +86,48 @@ test("Spanish-only video: exit 0 without files for en falls through to es auto c
     return { exitCode: 0, stdout: noSubsStdout, stderr: "" };
   } });
   assert.deepEqual(await provider.getTranscript({ videoId }), { status: "available", text: "Estás pensando en vender", language: "es" });
-  assert.ok(requested.includes("auto:es-orig"));
+  assert.deepEqual(requested, ["manual:en", "manual:es", "auto:en-orig", "auto:es-orig"]);
 });
 
 test("exit 0 reporting no subtitles for every language is no-captions, not malformed output", async () => {
   const provider = createYtDlpTranscriptProvider({ run: async () => ({ exitCode: 0, stdout: noSubsStdout, stderr: "" }) });
   assert.deepEqual(await provider.getTranscript({ videoId }), { status: "unavailable", reason: "no-captions" });
+});
+
+function recorder(respond: (kind: string, langs: string, output: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>) {
+  const requested: string[] = [];
+  const run = async (args: string[]) => {
+    const langs = args[args.indexOf("--sub-langs") + 1];
+    const kind = args.includes("--write-auto-subs") ? "auto" : "manual";
+    requested.push(`${kind}:${langs}`);
+    return respond(kind, langs, args[args.indexOf("--output") + 1]);
+  };
+  return { requested, run };
+}
+
+test("no captions anywhere: full bounded sequence is 3 x languages runs (6 for en,es), originals before plain auto", async () => {
+  const { requested, run } = recorder(async () => ({ exitCode: 0, stdout: noSubsStdout, stderr: "" }));
+  const provider = createYtDlpTranscriptProvider({ run });
+  assert.deepEqual(await provider.getTranscript({ videoId }), { status: "unavailable", reason: "no-captions" });
+  assert.deepEqual(requested, ["manual:en", "manual:es", "auto:en-orig", "auto:es-orig", "auto:en", "auto:es"]);
+});
+
+test("plain auto tier is reached last and reports the language that matched", async () => {
+  const { requested, run } = recorder(async (kind, langs, output) => {
+    if (kind === "auto" && langs === "es") {
+      await writeFile(`${output}.es.vtt`, realVtt);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    }
+    return { exitCode: 0, stdout: noSubsStdout, stderr: "" };
+  });
+  const provider = createYtDlpTranscriptProvider({ run });
+  assert.deepEqual(await provider.getTranscript({ videoId }), { status: "available", text: "Estás pensando en vender", language: "es" });
+  assert.deepEqual(requested, ["manual:en", "manual:es", "auto:en-orig", "auto:es-orig", "auto:en", "auto:es"]);
+});
+
+test("deps.languages override replaces the defaults and bounds runs to 3 x languages", async () => {
+  const { requested, run } = recorder(async () => ({ exitCode: 0, stdout: noSubsStdout, stderr: "" }));
+  const provider = createYtDlpTranscriptProvider({ run, languages: [" fr ", "fr", "de", ""] });
+  assert.deepEqual(await provider.getTranscript({ videoId }), { status: "unavailable", reason: "no-captions" });
+  assert.deepEqual(requested, ["manual:fr", "manual:de", "auto:fr-orig", "auto:de-orig", "auto:fr", "auto:de"]);
 });
