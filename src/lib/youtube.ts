@@ -4,14 +4,81 @@ import { createGoogleOAuthClient } from "./auth";
 import { getUserOAuthTokens, saveUserOAuthTokens } from "./db";
 import type { QuotaAccountant } from "./quota/accountant";
 
+/**
+ * Methods that only read from the YouTube Data API. Anything else is treated as
+ * a write (insert, update, delete, rate, set, ...) and is refused in read-only mode.
+ * Deny-by-default: a new write method added by googleapis is blocked automatically.
+ */
+const READ_ONLY_METHODS = new Set(["list", "get", "getRating", "download"]);
+
+export class YoutubeReadOnlyError extends Error {
+  readonly code = "AUTH_SCOPE_INSUFFICIENT";
+  constructor(operation: string) {
+    super(
+      `YouTube write operation "${operation}" refused: TubeMaster is read-only unless TUBEMASTER_WRITE_SCOPES=1 is set (then log in again).`,
+    );
+    this.name = "YoutubeReadOnlyError";
+  }
+}
+
+export function isYoutubeWriteEnabled(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return env.TUBEMASTER_WRITE_SCOPES === "1";
+}
+
+function guardReadOnly<T extends object>(obj: T, path: string): T {
+  // The proxy target is an empty shadow object: googleapis defines non-configurable
+  // properties on the real client, and proxy invariants forbid replacing those.
+  return new Proxy({} as T, {
+    get(_shadow, property) {
+      const value = Reflect.get(obj, property, obj);
+      if (typeof property !== "string") return value;
+      const operation = path ? `${path}.${property}` : property;
+      if (typeof value === "function") {
+        // Only API resource methods (resource.method) are guarded; the client itself has none.
+        if (!path || READ_ONLY_METHODS.has(property)) {
+          return (...args: unknown[]) => value.apply(obj, args);
+        }
+        return (...args: unknown[]) => {
+          if (isYoutubeWriteEnabled()) return value.apply(obj, args);
+          throw new YoutubeReadOnlyError(operation);
+        };
+      }
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        Object.getPrototypeOf(value) !== Object.prototype &&
+        !path.includes(".")
+      ) {
+        return guardReadOnly(value as object, operation);
+      }
+      return value;
+    },
+  });
+}
+
+/**
+ * Central YouTube client factory: every caller (stored-token routes, CLI/MCP
+ * adapters, upload, scheduling, recovery, playlists, metadata) builds its
+ * client here, so the read-only guard is enforced once. Without
+ * TUBEMASTER_WRITE_SCOPES=1 any write method throws YoutubeReadOnlyError
+ * before a request is built, whatever scopes the stored token carries.
+ */
 export function createYoutubeClient(
   auth: youtube_v3.Options["auth"]
 ): youtube_v3.Youtube {
-  return google.youtube({ version: "v3", auth });
+  return guardReadOnly(google.youtube({ version: "v3", auth }), "");
 }
 
-export async function getAuthenticatedYoutube(userId: string) {
-  const user = await getUserOAuthTokens(userId);
+export async function getAuthenticatedYoutube(
+  userId: string,
+  deps: {
+    getUserTokens?: typeof getUserOAuthTokens;
+    saveUserTokens?: typeof saveUserOAuthTokens;
+  } = {}
+) {
+  const user = await (deps.getUserTokens ?? getUserOAuthTokens)(userId);
 
   if (!user?.accessToken) throw new Error("User not authenticated");
 
@@ -22,7 +89,7 @@ export async function getAuthenticatedYoutube(userId: string) {
   });
 
   oauth2.on("tokens", async (tokens) => {
-    await saveUserOAuthTokens(userId, {
+    await (deps.saveUserTokens ?? saveUserOAuthTokens)(userId, {
       accessToken: tokens.access_token ?? user.accessToken,
       refreshToken: tokens.refresh_token ?? user.refreshToken,
       tokenExpiry: tokens.expiry_date
