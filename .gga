@@ -1,0 +1,8 @@
+# GGA review on every commit. Loaded with `source`: no $(...) or commands.
+# The "codex" provider is the Segundo Cerebro shim that scripts/gga/pre-commit-gga.sh puts first on PATH.
+PROVIDER="codex"
+FILE_PATTERNS="*.ts,*.tsx,*.js,*.mjs,*.py,*.sh,.github/workflows/*.yml"
+EXCLUDE_PATTERNS="*.d.ts,*.min.js,*.md,*.json,package-lock.json,odd/*,docs/*,openspec/*,.atl/*,node_modules/*,.next/*"
+RULES_FILE="scripts/gga/REGLAS.md"
+STRICT_MODE="true"
+TIMEOUT="270"
