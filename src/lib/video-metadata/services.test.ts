@@ -783,3 +783,15 @@ test("applyMetadata fails closed when write-channel guardrail rejects", async ()
 
   assert.equal(applyCalls, 0);
 });
+
+test("batch preview does not use the public yt-dlp fallback unless explicitly requested; single preview keeps it", async () => {
+  const flags: Array<boolean | undefined> = [];
+  const services = createVideoMetadataServices(makeDeps({
+    transcriptProvider: { getTranscript: async (args) => { flags.push((args as { allowPublicFallback?: boolean }).allowPublicFallback); return { status: "unsupported", reason: "provider-missing" }; } },
+  }));
+  const base = { credentialRef: { userId: "user-1" }, editorialPrompt: "Make it clear" };
+  await services.previewMetadata({ ...base, videoId: "abcdefghijk" });
+  await services.previewMetadataBatch({ ...base, videoIds: ["abcdefghijk", "bcdefghijkl"] });
+  await services.previewMetadataBatch({ ...base, videoIds: ["abcdefghijk"], publicTranscriptFallback: true });
+  assert.deepEqual(flags, [undefined, false, false, true]);
+});

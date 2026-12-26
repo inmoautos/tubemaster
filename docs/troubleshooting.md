@@ -61,25 +61,24 @@ Meaning: token exists but lacks required scope(s).
 
 Fix:
 
-1. Confirm OAuth consent screen includes:
+1. For read-only workflows, confirm the OAuth consent screen includes:
    - `https://www.googleapis.com/auth/youtube.readonly`
-   - `https://www.googleapis.com/auth/youtube`
-   - `https://www.googleapis.com/auth/youtube.force-ssl`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
-2. Revoke prior authorization (Google Account → Security → Third-party access) or run local logout, then log in again to grant the new scope set.
+2. Write operations (upload, scheduling, metadata and playlist edits) return this error by default. Only if you want them: set `TUBEMASTER_WRITE_SCOPES=1`, add `https://www.googleapis.com/auth/youtube` and `https://www.googleapis.com/auth/youtube.force-ssl` to the consent screen, and log in again.
+3. Old tokens that still carry write scopes are ignored at runtime unless `TUBEMASTER_WRITE_SCOPES=1` (TubeMaster logs a one-time warning), so write operations fail with this error even though Google still holds the grant. The dashboard upload/schedule UI stays visible but fails by default.
+4. To remove the old grant at Google, revoke TubeMaster in Google Account → Security → Third-party access, then log in again. `auth logout` only clears the local token; it does not revoke anything at Google.
 
 ### Transcript unavailable: `permissions-insufficient`
 
-Meaning: transcript provider reached YouTube captions endpoints, but current token does not have the required scope set.
+Meaning: the captions API was reached with a token that lacks `youtube.force-ssl`. With the read-only default this should not happen: sessions without `force-ssl` use the `yt-dlp` provider automatically.
 
 Fix:
 
-1. Ensure OAuth consent/client includes `https://www.googleapis.com/auth/youtube.force-ssl` (alongside `youtube.readonly` and `youtube`).
-2. Revoke prior authorization or logout to clear old grants.
-3. Login again:
-   - `npm run cli:video-metadata -- auth login`
-4. Retry transcript command:
+1. Install `yt-dlp` and make sure it is on `PATH` (see [transcripts](transcripts.md)), or pass `--provider yt-dlp` explicitly.
+2. Retry:
    - `npm run cli:video-metadata -- transcript --videoId <VIDEO_ID>`
+3. The automatic fallback cannot reach private or unlisted own videos (anonymous access only), sends the server IP and video ID to YouTube, and runs yt-dlp up to 2 times (45 s total budget); see [transcripts](transcripts.md#limits-of-the-automatic-yt-dlp-fallback).
+4. Only if you need the YouTube captions API (your own videos, write access granted): set `TUBEMASTER_WRITE_SCOPES=1`, add `youtube` and `youtube.force-ssl` to the consent screen, revoke prior authorization, and run `npm run cli:video-metadata -- auth login`.
 
 ---
 

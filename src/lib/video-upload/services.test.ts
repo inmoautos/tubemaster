@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { createVideoUploadService } from "./services";
 import { DomainError } from "../video-metadata/contracts";
 import { InMemoryQuotaAccountant } from "../quota/accountant";
+import { createGoogleCredentialResolver } from "../video-metadata/adapters/google-auth";
 
 function fixture() {
   let writes = 0;
@@ -96,4 +97,34 @@ test("provider failure maps to stable error with uncertain outcome and no retry"
   });
   assert.equal(calls, 1);
   assert.equal(f.writes(), 0);
+});
+
+test("an old stored token with the youtube write scope is refused without TUBEMASTER_WRITE_SCOPES=1 and allowed with it", async () => {
+  const WRITE = "https://www.googleapis.com/auth/youtube";
+  for (const [flag, allowed] of [[undefined, false], ["1", true]] as const) {
+    let writes = 0;
+    const resolver = createGoogleCredentialResolver({
+      createOAuthClient: () => ({ setCredentials() {}, getTokenInfo: async () => ({ scopes: [WRITE] }), refreshAccessToken: async () => ({ credentials: {} }) }) as never,
+      getUserTokens: async () => null,
+      saveUserTokens: async () => undefined,
+      warn: () => undefined,
+      env: { TUBEMASTER_WRITE_SCOPES: flag },
+    });
+    const upload = createVideoUploadService({
+      authResolver: { resolve: resolver },
+      writeContext: { async assertWriteChannel({ expectedChannelId }) { return { expectedChannelId }; } },
+      files: { async inspect() { return { size: 3, open: () => Readable.from(["abc"]) }; } },
+      provider: { async insert() { writes++; return "video-id"; } },
+      quotaAccountantFactory: () => new InMemoryQuotaAccountant(),
+      operationIdFactory: () => "operation-1",
+    });
+    const request = { ...input, credentialRef: { accessToken: "t", tokenExpiry: Math.floor(Date.now() / 1000) + 3600, scope: WRITE }, confirmed: true };
+    if (allowed) {
+      await upload(request);
+      assert.equal(writes, 1);
+    } else {
+      await assert.rejects(upload(request), { code: "AUTH_SCOPE_INSUFFICIENT" });
+      assert.equal(writes, 0);
+    }
+  }
 });

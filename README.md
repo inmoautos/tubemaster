@@ -89,7 +89,9 @@ See full env setup + Google credentials mapping: **[docs/getting-started.md#2-lo
 
 ### Optional
 
-- `YOUTUBE_TRANSCRIPT_PROVIDER` (`youtube-captions` by default)
+- `YOUTUBE_TRANSCRIPT_PROVIDER` (`youtube-captions` by default; with the read-only default scopes it automatically uses `yt-dlp`, because the captions API needs `youtube.force-ssl`)
+- `YOUTUBE_TRANSCRIPT_LANGUAGES` (`es,en` by default; comma list of lowercase codes in preference order for the yt-dlp provider)
+- `TUBEMASTER_WRITE_SCOPES` (`1` to request and honor write scopes `youtube` and `youtube.force-ssl`; any other value stays read-only, and stored write scopes are ignored at runtime). Logging in again does not drop an existing write grant at Google; revoke TubeMaster in your Google account to remove it
 - `METADATA_GENERATOR_MODE` (`rule-based` by default, `raw-json` for strict output checks)
 - `METADATA_GENERATOR_RAW_OUTPUT` (used only when mode is `raw-json`)
 - `CLI_OAUTH_CALLBACK_PORT` (`8787` by default; if changed, update OAuth redirect URI accordingly)
