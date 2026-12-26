@@ -16,6 +16,8 @@ Las decisiones, reglas, WIKI y RAW se leen en el centro; aquí no se copian.
 ## Trabajo y memoria
 - ODD: `odd/tasks/<feature>.md` (plantilla `odd/tasks/_plantilla.md`), espejo en Engram `odd/<feature>/tasks`.
 - Cada unidad: prueba, ODD + Engram, commit. Hecho = en producción y comprobado en vivo.
+- Revisión GGA en cada commit: instalar una vez con `bash scripts/gga/instalar-hook.sh` (reglas en
+  `scripts/gga/REGLAS.md`, prueba `bash scripts/gga/test-pre-commit-gga.sh`; el proveedor vive en el centro).
 - Al centro se devuelven hallazgos, entregables y estado de CI y deploy.
 
 ## Límites
