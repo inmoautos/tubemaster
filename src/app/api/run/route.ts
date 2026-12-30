@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db, rules } from "@/lib/db";
 import { eq } from "drizzle-orm";
-import { getRecentVideos, addVideoToPlaylist } from "@/lib/youtube";
+import { getRecentVideos, addVideoToPlaylist, YoutubeReadOnlyError } from "@/lib/youtube";
 
 type Rule = typeof rules.$inferSelect;
 
@@ -30,45 +30,66 @@ function videoMatchesRule(
   }
 }
 
-async function postHandler() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+type RunDependencies = {
+  getSession: () => Promise<{ user?: { id?: string | null } } | null>;
+  getRules: (userId: string) => Promise<Rule[]>;
+  getRecentVideos: (userId: string) => Promise<{ videoId: string; title: string; description: string }[]>;
+  addVideoToPlaylist: (userId: string, videoId: string, playlistId: string) => Promise<unknown>;
+};
 
-  const userRules = (
-    await db.select().from(rules).where(eq(rules.userId, session.user.id))
-  ).filter((r) => r.enabled);
+const defaultDependencies: RunDependencies = {
+  getSession: () => getServerSession(authOptions),
+  getRules: (userId) => db.select().from(rules).where(eq(rules.userId, userId)),
+  getRecentVideos,
+  addVideoToPlaylist,
+};
 
-  if (userRules.length === 0) {
-    return NextResponse.json({ matched: 0, message: "No active rules" });
-  }
+export function createRunPostHandler(deps: RunDependencies = defaultDependencies) {
+  return async function postHandler() {
+    const session = await deps.getSession();
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-  const videos = await getRecentVideos(session.user.id);
-  const results: { video: string; playlist: string; rule: string }[] = [];
+    const userRules = (await deps.getRules(session.user.id)).filter((r) => r.enabled);
 
-  for (const video of videos) {
-    for (const rule of userRules) {
-      if (videoMatchesRule(video, rule)) {
-        try {
-          await addVideoToPlaylist(
-            session.user.id,
-            video.videoId,
-            rule.playlistId
-          );
-          results.push({
-            video: video.title,
-            playlist: rule.playlistTitle,
-            rule: rule.name,
-          });
-        } catch {
-          // Video might already be in the playlist
+    if (userRules.length === 0) {
+      return NextResponse.json({ matched: 0, message: "No active rules" });
+    }
+
+    const videos = await deps.getRecentVideos(session.user.id);
+    const results: { video: string; playlist: string; rule: string }[] = [];
+
+    for (const video of videos) {
+      for (const rule of userRules) {
+        if (videoMatchesRule(video, rule)) {
+          try {
+            await deps.addVideoToPlaylist(
+              session.user.id,
+              video.videoId,
+              rule.playlistId
+            );
+            results.push({
+              video: video.title,
+              playlist: rule.playlistTitle,
+              rule: rule.name,
+            });
+          } catch (error) {
+            if (error instanceof YoutubeReadOnlyError) {
+              // `matched` and `message` let the run button show the refusal.
+              return NextResponse.json(
+                { error: error.message, code: error.code, matched: 0, message: error.message },
+                { status: 403 }
+              );
+            }
+            // Video might already be in the playlist
+          }
         }
       }
     }
-  }
 
-  return NextResponse.json({ matched: results.length, results });
+    return NextResponse.json({ matched: results.length, results });
+  };
 }
 
-export const POST = withAuditRoute("rules.run", postHandler);
+export const POST = withAuditRoute("rules.run", createRunPostHandler());
