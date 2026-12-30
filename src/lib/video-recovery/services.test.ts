@@ -101,3 +101,17 @@ test("rejects changed channel or changed preview state without provider mutation
   if (preview.status !== "validated") return;
   await assert.rejects(changed.service.cancel({ ...base, confirmed: true, confirmationToken: preview.confirmationToken, dryRun: false }), { code: "validation_failed" });
 });
+
+test("reconcileMany propagates AUTH_SCOPE_INSUFFICIENT instead of reporting unknown", async () => {
+  const service = createVideoRecoveryService({
+    authResolver: { resolve: async () => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); } },
+    writeContext: { assertWriteChannel: async () => ({ expectedChannelId: "c" }) },
+    provider: {} as never,
+    quotaAccountantFactory: () => ({ record() {} }) as never,
+    confirmationSecret: "x",
+  } as never);
+  await assert.rejects(
+    service.reconcileMany({ credentialRef: { userId: "u" }, expectedChannelId: "c", items: [{ operationId: "o" }] } as never),
+    { code: "AUTH_SCOPE_INSUFFICIENT" },
+  );
+});

@@ -109,7 +109,7 @@ export function createVideoRecoveryService(deps: VideoRecoveryDependencies) {
         return { index, ...(await reconcile({ credentialRef: request.credentialRef, expectedChannelId: request.expectedChannelId, operationId: item.operationId, videoId: item.videoId })) };
       } catch (error) {
         const domain = mapProviderError(error, "update_failed");
-        if (domain.code === "unauthorized" || domain.code === "validation_failed" || domain.code.startsWith("WRITE_CHANNEL_")) throw domain;
+        if (domain.code === "unauthorized" || domain.code === "validation_failed" || domain.code === "AUTH_SCOPE_INSUFFICIENT" || domain.code.startsWith("WRITE_CHANNEL_")) throw domain;
         return { index, status: "unknown" as const, operationId: item.operationId, channelId: request.expectedChannelId, reason: "provider_state_unavailable", retryAutomatically: false as const };
       }
     }));
