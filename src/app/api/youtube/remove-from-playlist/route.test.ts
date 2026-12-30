@@ -1,3 +1,4 @@
+import { DomainError } from "@/lib/video-metadata/contracts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRemoveFromPlaylistPostHandler } from "./route";
@@ -50,4 +51,12 @@ test("remove-from-playlist route rejects missing params", async () => {
 
   assert.equal(response.status, 400);
   assert.deepEqual(payload, { error: "Missing videoIds or playlistId" });
+});
+
+test("remove-from-playlist maps AUTH_SCOPE_INSUFFICIENT to 403", async () => {
+  const fail = async (): Promise<never> => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); };
+  const handler = createRemoveFromPlaylistPostHandler({ getSession: async () => ({ user: { id: "user-1" } }), core: { removeVideosFromPlaylist: fail } });
+  const response = await handler(new Request("http://localhost/api/youtube/remove-from-playlist", { method: "POST", body: JSON.stringify({ playlistId: "p1", videoIds: ["v1"] }) }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "AUTH_SCOPE_INSUFFICIENT" });
 });

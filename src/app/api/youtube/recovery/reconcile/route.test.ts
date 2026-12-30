@@ -19,3 +19,11 @@ test("reconcile maps uncertain and unexpected errors safely", async () => {
   const unexpected = createRecoveryReconcilePostHandler({ getSession: async () => ({ user: { id: "owner" } }), reconcile: async () => { throw new Error("secret"); } });
   assert.deepEqual(await (await unexpected(request("{}"))).json(), { error: "internal_error" });
 });
+
+test("recovery/reconcile maps AUTH_SCOPE_INSUFFICIENT to 403", async () => {
+  const fail = async (): Promise<never> => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); };
+  const handler = createRecoveryReconcilePostHandler({ getSession: async () => ({ user: { id: "user-1" } }), reconcile: fail });
+  const response = await handler(new Request("http://localhost/api/youtube/recovery/reconcile", { method: "POST", body: JSON.stringify({}) }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "AUTH_SCOPE_INSUFFICIENT" });
+});

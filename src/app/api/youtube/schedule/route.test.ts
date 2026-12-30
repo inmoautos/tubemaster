@@ -23,3 +23,11 @@ test("masks provider errors and exposes only safe uncertain-operation fields", a
   assert.equal(response.status, 502);
   assert.deepEqual(await response.json(), { error: "update_failed", operationId: "op", outcome: "unknown", retryAutomatically: false });
 });
+
+test("schedule maps AUTH_SCOPE_INSUFFICIENT to 403", async () => {
+  const fail = async (): Promise<never> => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); };
+  const handler = createSchedulePostHandler({ getSession: async () => ({ user: { id: "user-1" } }), schedule: fail });
+  const response = await handler(new Request("http://localhost/api/youtube/schedule", { method: "POST", body: JSON.stringify({}) }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "AUTH_SCOPE_INSUFFICIENT" });
+});

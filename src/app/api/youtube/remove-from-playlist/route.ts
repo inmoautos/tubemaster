@@ -3,6 +3,7 @@ import { withAuditRoute } from "@/lib/audit/request";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { createPlaylistManagementCore } from "@/lib/playlist-management";
+import { isDomainError } from "@/lib/video-metadata/contracts";
 
 type RemoveFromPlaylistRouteDeps = {
   getSession: () => Promise<{ user?: { id?: string | null } } | null>;
@@ -29,13 +30,20 @@ export function createRemoveFromPlaylistPostHandler(
       );
     }
 
-    const result = await deps.core.removeVideosFromPlaylist({
-      credentialRef: { userId: session.user.id },
-      videoIds,
-      playlistId,
-    });
+    try {
+      const result = await deps.core.removeVideosFromPlaylist({
+        credentialRef: { userId: session.user.id },
+        videoIds,
+        playlistId,
+      });
 
-    return NextResponse.json({ removed: result.removed });
+      return NextResponse.json({ removed: result.removed });
+    } catch (error) {
+      if (isDomainError(error) && error.code === "AUTH_SCOPE_INSUFFICIENT") {
+        return NextResponse.json({ error: error.code }, { status: 403 });
+      }
+      throw error;
+    }
   };
 }
 
