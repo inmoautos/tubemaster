@@ -158,6 +158,7 @@ test("resolveGoogleCredentials refreshes and persists fetched scopes before scop
     saveUserTokens: async (_userId, patch) => {
       savedPatches.push(patch as Record<string, unknown>);
     },
+    env: { TUBEMASTER_WRITE_SCOPES: "1" },
   });
 
   const result = await resolveGoogleCredentials({
@@ -170,4 +171,81 @@ test("resolveGoogleCredentials refreshes and persists fetched scopes before scop
   assert.equal(tokenInfoCalls, 2);
   assert.equal(savedPatches.length, 1);
   assert.equal(savedPatches[0]?.scope, `${authModule.YOUTUBE_READ_SCOPE} ${authModule.YOUTUBE_WRITE_SCOPE}`);
+});
+
+function writeGrantResolver(warn: (message: string) => void, env: Record<string, string | undefined>) {
+  return createGoogleCredentialResolver({
+    createOAuthClient: () => makeOAuthClientStub({
+      getTokenInfo: async () => ({ scopes: [authModule.YOUTUBE_READ_SCOPE, authModule.YOUTUBE_FORCE_SSL_SCOPE] }),
+    }) as unknown as ReturnType<typeof authModule.createGoogleOAuthClient>,
+    getUserTokens: async () => null,
+    saveUserTokens: async () => undefined,
+    warn,
+    env,
+  });
+}
+
+const writeRef = {
+  accessToken: "a", refreshToken: "r", tokenExpiry: Math.floor(Date.now() / 1000) + 3600,
+  scope: `${authModule.YOUTUBE_READ_SCOPE} ${authModule.YOUTUBE_FORCE_SSL_SCOPE}`,
+};
+
+test("stored credentials with write scopes warn once when TUBEMASTER_WRITE_SCOPES is not 1", async () => {
+  const warnings: string[] = [];
+  const resolve = writeGrantResolver((m) => warnings.push(m), {});
+  await resolve({ credentialRef: writeRef, requiredScopes: [authModule.YOUTUBE_READ_SCOPE] });
+  await resolve({ credentialRef: writeRef, requiredScopes: [authModule.YOUTUBE_READ_SCOPE] });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /write/i);
+  assert.match(warnings[0], /revoke/i);
+});
+
+test("no write-scope warning when opted in or when the grant is read-only", async () => {
+  const warnings: string[] = [];
+  const optedIn = writeGrantResolver((m) => warnings.push(m), { TUBEMASTER_WRITE_SCOPES: "1" });
+  await optedIn({ credentialRef: writeRef, requiredScopes: [authModule.YOUTUBE_READ_SCOPE] });
+  const readOnly = createGoogleCredentialResolver({
+    createOAuthClient: () => makeOAuthClientStub() as unknown as ReturnType<typeof authModule.createGoogleOAuthClient>,
+    getUserTokens: async () => null,
+    saveUserTokens: async () => undefined,
+    warn: (m) => warnings.push(m),
+    env: {},
+  });
+  await readOnly({ credentialRef: { ...writeRef, scope: authModule.YOUTUBE_READ_SCOPE }, requiredScopes: [authModule.YOUTUBE_READ_SCOPE] });
+  assert.equal(warnings.length, 0);
+});
+
+const WRITE_SCOPE_URL = "https://www.googleapis.com/auth/youtube";
+const FORCE_SSL_URL = "https://www.googleapis.com/auth/youtube.force-ssl";
+
+function resolverWithWriteGrant(env: Record<string, string | undefined>) {
+  return createGoogleCredentialResolver({
+    createOAuthClient: () => makeOAuthClientStub({
+      getTokenInfo: async () => ({ scopes: [authModule.YOUTUBE_READ_SCOPE, WRITE_SCOPE_URL, FORCE_SSL_URL] }),
+    }) as unknown as ReturnType<typeof authModule.createGoogleOAuthClient>,
+    getUserTokens: async () => null,
+    saveUserTokens: async () => undefined,
+    warn: () => undefined,
+    env,
+  });
+}
+const oldTokenRef = { accessToken: "t", tokenExpiry: Math.floor(Date.now() / 1000) + 3600, scope: `${authModule.YOUTUBE_READ_SCOPE} ${WRITE_SCOPE_URL}` };
+
+test("stored write scopes are treated as absent unless TUBEMASTER_WRITE_SCOPES=1", async () => {
+  for (const value of [undefined, "", "0", "true"]) {
+    await assert.rejects(
+      () => resolverWithWriteGrant({ TUBEMASTER_WRITE_SCOPES: value })({ credentialRef: oldTokenRef, requiredScopes: [WRITE_SCOPE_URL] }),
+      (error: unknown) => error instanceof DomainError && error.code === "AUTH_SCOPE_INSUFFICIENT" && /TUBEMASTER_WRITE_SCOPES=1/.test(error.message),
+      String(value),
+    );
+  }
+  const readOnly = await resolverWithWriteGrant({})({ credentialRef: oldTokenRef, requiredScopes: [authModule.YOUTUBE_READ_SCOPE] });
+  assert.equal(readOnly.scopeSet.has(WRITE_SCOPE_URL), false);
+  assert.equal(readOnly.scopeSet.has(FORCE_SSL_URL), false);
+  assert.equal(readOnly.scopeSet.has(authModule.YOUTUBE_READ_SCOPE), true);
+});
+
+test("stored write scopes are honored with TUBEMASTER_WRITE_SCOPES=1", async () => {
+  const result = await resolverWithWriteGrant({ TUBEMASTER_WRITE_SCOPES: "1" })({ credentialRef: oldTokenRef, requiredScopes: [WRITE_SCOPE_URL] });
+  assert.equal(result.scopeSet.has(WRITE_SCOPE_URL), true);
 });

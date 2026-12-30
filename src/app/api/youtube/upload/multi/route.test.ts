@@ -34,3 +34,11 @@ test("returns the ordered collection result", async () => {
     ], dryRun: false,
   });
 });
+
+test("upload/multi maps AUTH_SCOPE_INSUFFICIENT to 403", async () => {
+  const fail = async (): Promise<never> => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); };
+  const handler = createMultiUploadPostHandler({ getSession: async () => ({ user: { id: "user-1" } }), upload: fail });
+  const response = await handler(new Request("http://localhost/api/youtube/upload/multi", { method: "POST", body: JSON.stringify({}) }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "AUTH_SCOPE_INSUFFICIENT" });
+});

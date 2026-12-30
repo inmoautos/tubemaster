@@ -13,15 +13,51 @@ export const YOUTUBE_ANALYTICS_READ_SCOPE =
   "https://www.googleapis.com/auth/yt-analytics.readonly";
 
 export const GOOGLE_AUTH_BASE_SCOPES = ["openid", "email", "profile"] as const;
-export const YOUTUBE_SCOPES = [
+export const YOUTUBE_READ_ONLY_SCOPES = [
   ...GOOGLE_AUTH_BASE_SCOPES,
   YOUTUBE_READ_SCOPE,
-  YOUTUBE_WRITE_SCOPE,
-  YOUTUBE_FORCE_SSL_SCOPE,
   YOUTUBE_ANALYTICS_READ_SCOPE,
 ] as const;
 
-export const YOUTUBE_SCOPES_STRING = YOUTUBE_SCOPES.join(" ");
+export const YOUTUBE_WRITE_OPT_IN_SCOPES = [
+  YOUTUBE_WRITE_SCOPE,
+  YOUTUBE_FORCE_SSL_SCOPE,
+] as const;
+
+let writeScopesWarned = false;
+
+export function resetWriteScopesWarningForTests() {
+  writeScopesWarned = false;
+}
+
+/**
+ * Read-only by default. Write scopes (youtube, youtube.force-ssl) are only
+ * requested when TUBEMASTER_WRITE_SCOPES=1 is set explicitly. Any other value
+ * stays read-only; unrecognized values (not unset, "", "0" or "1") warn once.
+ */
+export function resolveYoutubeScopes(
+  env: Record<string, string | undefined> = process.env,
+  warn: (message: string) => void = (message) => console.warn(message),
+): readonly string[] {
+  const flag = env.TUBEMASTER_WRITE_SCOPES;
+  if (flag !== undefined && flag !== "" && flag !== "0" && flag !== "1" && !writeScopesWarned) {
+    writeScopesWarned = true;
+    warn(
+      `TUBEMASTER_WRITE_SCOPES=${JSON.stringify(flag)} is not recognized; staying read-only. Set it to "1" to request write scopes.`,
+    );
+  }
+  return flag === "1"
+    ? [...YOUTUBE_READ_ONLY_SCOPES, ...YOUTUBE_WRITE_OPT_IN_SCOPES]
+    : [...YOUTUBE_READ_ONLY_SCOPES];
+}
+
+/**
+ * Static read-only defaults. They never depend on the environment; every login
+ * path (loopback, device flow, NextAuth) resolves its scopes with
+ * resolveYoutubeScopes() at call/config time so TUBEMASTER_WRITE_SCOPES behaves
+ * identically in all of them.
+ */
+export const YOUTUBE_SCOPES: readonly string[] = [...YOUTUBE_READ_ONLY_SCOPES];
 
 export type OAuthTokenSet = {
   accessToken: string;
@@ -74,7 +110,7 @@ export function buildGoogleLoopbackAuthUrl(args: {
   const authUrl = oauthClient.generateAuthUrl({
     access_type: "offline",
     prompt: "select_account consent",
-    scope: (args.scopes ?? YOUTUBE_SCOPES) as string[],
+    scope: [...(args.scopes ?? resolveYoutubeScopes())],
     state: args.state,
     redirect_uri: args.redirectUri,
   });
@@ -142,7 +178,7 @@ export async function startGoogleDeviceAuthorization(args?: {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: clientId,
-      scope: (args?.scopes ?? YOUTUBE_SCOPES).join(" "),
+      scope: (args?.scopes ?? resolveYoutubeScopes()).join(" "),
     }),
   });
 
@@ -318,45 +354,51 @@ export async function revokeGoogleToken(token: string): Promise<void> {
   }
 }
 
-export const authOptions: NextAuthOptions = {
-  providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      authorization: {
-        params: {
-          scope: YOUTUBE_SCOPES_STRING,
-          access_type: "offline",
-          prompt: "select_account consent",
+export function createAuthOptions(
+  env: Record<string, string | undefined> = process.env,
+): NextAuthOptions {
+  return {
+    providers: [
+      GoogleProvider({
+        clientId: process.env.GOOGLE_CLIENT_ID!,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+        authorization: {
+          params: {
+            scope: resolveYoutubeScopes(env).join(" "),
+            access_type: "offline",
+            prompt: "select_account consent",
+          },
         },
+      }),
+    ],
+    callbacks: {
+      async signIn({ user, account }) {
+        if (!account) return false;
+
+        await upsertUserOAuthOnSignIn({
+          userId: user.id,
+          name: user.name ?? null,
+          email: user.email!,
+          image: user.image ?? null,
+          accessToken: account.access_token ?? null,
+          refreshToken: account.refresh_token ?? null,
+          tokenExpiry: account.expires_at ?? null,
+          scope: account.scope ?? null,
+        });
+
+        return true;
       },
-    }),
-  ],
-  callbacks: {
-    async signIn({ user, account }) {
-      if (!account) return false;
+      async session({ session, token }) {
+        if (token.sub) {
+          session.user = { ...session.user, id: token.sub };
+        }
+        return session;
+      },
+      async jwt({ token }) {
+        return token;
+      },
+    },
+  };
+}
 
-      await upsertUserOAuthOnSignIn({
-        userId: user.id,
-        name: user.name ?? null,
-        email: user.email!,
-        image: user.image ?? null,
-        accessToken: account.access_token ?? null,
-        refreshToken: account.refresh_token ?? null,
-        tokenExpiry: account.expires_at ?? null,
-        scope: account.scope ?? null,
-      });
-
-      return true;
-    },
-    async session({ session, token }) {
-      if (token.sub) {
-        session.user = { ...session.user, id: token.sub };
-      }
-      return session;
-    },
-    async jwt({ token }) {
-      return token;
-    },
-  },
-};
+export const authOptions: NextAuthOptions = createAuthOptions();

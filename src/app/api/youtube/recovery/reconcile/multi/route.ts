@@ -13,7 +13,7 @@ function bindUser(userId: string, body: unknown) {
 
 function responseFor(error: unknown) {
   if (!isDomainError(error)) return Response.json({ error: "internal_error" }, { status: 500 });
-  return Response.json({ error: error.code }, { status: error.code === "unauthorized" ? 401 : error.code === "validation_failed" || error.code.startsWith("WRITE_CHANNEL_") ? 400 : 502 });
+  return Response.json({ error: error.code }, { status: error.code === "AUTH_SCOPE_INSUFFICIENT" ? 403 : error.code === "unauthorized" ? 401 : error.code === "validation_failed" || error.code.startsWith("WRITE_CHANNEL_") ? 400 : 502 });
 }
 
 export function createRecoveryBatchReconcilePostHandler(deps: {

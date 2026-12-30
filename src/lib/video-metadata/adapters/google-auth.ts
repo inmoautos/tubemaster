@@ -19,7 +19,15 @@ type ResolveCredentialDependencies = {
   createOAuthClient: typeof createGoogleOAuthClient;
   getUserTokens: typeof getUserOAuthTokens;
   saveUserTokens: typeof saveUserOAuthTokens;
+  warn?: (message: string) => void;
+  env?: Record<string, string | undefined>;
 };
+
+const WRITE_GRANT_SCOPES = [
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/youtube.upload",
+];
 
 function parseScopeSet(scope?: string | null) {
   if (!scope) return new Set<string>();
@@ -79,6 +87,7 @@ export function createGoogleCredentialResolver(
     saveUserTokens: saveUserOAuthTokens,
   }
 ) {
+  let writeGrantWarned = false;
   return async function resolveGoogleCredentials(args: {
     credentialRef: CredentialRef;
     requiredScopes: readonly string[];
@@ -148,6 +157,26 @@ export function createGoogleCredentialResolver(
         throw new DomainError({
           code: "unauthorized",
           message: "Access token refresh failed",
+        });
+      }
+    }
+
+    const env = deps.env ?? process.env;
+    if (env.TUBEMASTER_WRITE_SCOPES !== "1" && WRITE_GRANT_SCOPES.some((scope) => resolved.scopeSet.has(scope))) {
+      if (!writeGrantWarned) {
+        writeGrantWarned = true;
+        (deps.warn ?? ((message: string) => console.warn(message)))(
+          "Stored credentials still carry a YouTube write grant at Google, but TUBEMASTER_WRITE_SCOPES is not \"1\": TubeMaster ignores it and stays read-only. Revoke TubeMaster in Google Account > Security > Third-party access to remove the grant at Google.",
+        );
+      }
+      // Runtime guard: without the explicit opt-in, stored write scopes count as absent.
+      resolved.scopeSet = new Set([...resolved.scopeSet].filter((scope) => !WRITE_GRANT_SCOPES.includes(scope)));
+      const missingWrite = args.requiredScopes.filter((scope) => WRITE_GRANT_SCOPES.includes(scope));
+      if (missingWrite.length > 0) {
+        throw new DomainError({
+          code: "AUTH_SCOPE_INSUFFICIENT",
+          message: "Credentials are missing required OAuth scopes: write operations are disabled unless TUBEMASTER_WRITE_SCOPES=1 is set (then log in again).",
+          details: { missingScopes: missingWrite },
         });
       }
     }

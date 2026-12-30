@@ -15,7 +15,7 @@ function responseFor(error: unknown) {
   if (!isDomainError(error)) return Response.json({ error: "internal_error" }, { status: 500 });
   const details = error.details as Record<string, unknown> | undefined;
   return Response.json({ error: error.code, ...(details?.outcome === "unknown" ? { outcome: "unknown", operationId: details.operationId, retryAutomatically: false } : {}) }, {
-    status: error.code === "unauthorized" || error.code.startsWith("AUTH_") ? 401 : error.code === "validation_failed" || error.code.startsWith("WRITE_CHANNEL_") ? 400 : 502,
+    status: error.code === "AUTH_SCOPE_INSUFFICIENT" ? 403 : error.code === "unauthorized" || error.code.startsWith("AUTH_") ? 401 : error.code === "validation_failed" || error.code.startsWith("WRITE_CHANNEL_") ? 400 : 502,
   });
 }
 

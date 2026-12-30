@@ -66,6 +66,7 @@ type ServiceDependencies = {
       credentials?: ResolvedCredentials;
       videoId: string;
       provider?: string;
+      allowPublicFallback?: boolean;
     }): Promise<TranscriptResult>;
   };
   metadataGenerator: {
@@ -298,7 +299,7 @@ export function createVideoMetadataServices(deps: ServiceDependencies) {
       }
     },
 
-    async previewMetadata(input: unknown) {
+    async previewMetadata(input: unknown, options: { allowPublicFallback?: boolean } = {}) {
       const parsedInput = parseWithSchema(
         previewMetadataInputSchema,
         input,
@@ -321,6 +322,7 @@ export function createVideoMetadataServices(deps: ServiceDependencies) {
         const transcriptResult = await deps.transcriptProvider.getTranscript({
           credentials,
           videoId: parsedInput.videoId,
+          ...(options.allowPublicFallback === undefined ? {} : { allowPublicFallback: options.allowPublicFallback }),
         });
 
         const draft = await deps.metadataGenerator.generate({
@@ -361,7 +363,7 @@ export function createVideoMetadataServices(deps: ServiceDependencies) {
           credentialRef: parsedInput.credentialRef,
           videoId,
           editorialPrompt: parsedInput.editorialPrompt,
-        }));
+        }, { allowPublicFallback: parsedInput.publicTranscriptFallback === true }));
       }
       return parseWithSchema(
         previewMetadataBatchOutputSchema,

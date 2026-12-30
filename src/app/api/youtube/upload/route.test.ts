@@ -24,3 +24,11 @@ test("maps safe success, channel mismatch and uncertain provider errors", async 
   const unknown = createUploadPostHandler({ getSession, upload: async () => { throw new Error("secret"); } });
   assert.deepEqual(await (await unknown(request("{}"))).json(), { error: "internal_error" });
 });
+
+test("upload maps AUTH_SCOPE_INSUFFICIENT to 403", async () => {
+  const fail = async (): Promise<never> => { throw new DomainError({ code: "AUTH_SCOPE_INSUFFICIENT", message: "missing scope" }); };
+  const handler = createUploadPostHandler({ getSession: async () => ({ user: { id: "user-1" } }), upload: fail });
+  const response = await handler(new Request("http://localhost/api/youtube/upload", { method: "POST", body: JSON.stringify({}) }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "AUTH_SCOPE_INSUFFICIENT" });
+});

@@ -4,6 +4,7 @@ import { DomainError } from "../../video-metadata/contracts";
 import type { ResolvedCredentials } from "../../video-metadata/contracts";
 import {
   getAuthenticatedYoutubeFromTokens,
+  createYoutubeAnalyticsClient,
   getMyChannelId,
   listVideosByChannel,
   type QuotaRequestContext,
@@ -42,10 +43,9 @@ export function createBestPublishTimesApi(deps: {
 
   const report = async (credentials: ResolvedCredentials, params: Record<string, unknown>) => {
     if (deps.analyticsFactory) return deps.analyticsFactory().reports.query(params);
-    const { google } = await import("googleapis");
     const oauth2 = createGoogleOAuthClient();
     oauth2.setCredentials({ access_token: credentials.accessToken, refresh_token: credentials.refreshToken });
-    return google.youtubeAnalytics({ version: "v2", auth: oauth2 }).reports.query(params);
+    return createYoutubeAnalyticsClient(oauth2).reports.query(params);
   };
 
   return {
